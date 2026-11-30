@@ -51,19 +51,13 @@ export async function GET(request: NextRequest) {
     const viewerId = viewer?.id ?? null;
     // 주간 인기글: 최근 7일 글을 인기 점수순으로 상위 10개.
     if (searchParams.get("popular") === "week") {
-      // 최근 7일에 글이 없으면(조용한 주) 섹션이 통째로 사라지고 그 안의 '내가 쓴 글·댓글' 탭도 같이 숨는다.
-      // 그래서 7일 → 30일 → 전체 순으로 넓혀 가며 첫 결과가 있는 범위를 쓴다.
-      let popular: Awaited<ReturnType<typeof getCommunityPosts>> = [];
-      for (const windowDays of [7, 30, undefined]) {
-        popular = await getCommunityPosts({
-          activeOnly: true,
-          sort: "popular",
-          windowDays,
-          limit: 5,
-          viewerId,
-        });
-        if (popular.length > 0) break;
-      }
+      const popular = await getCommunityPosts({
+        activeOnly: true,
+        sort: "popular",
+        windowDays: 7,
+        limit: 5,
+        viewerId,
+      });
       const popAuthorIds = popular.map((p) => p.user_id);
       const [popTiers, popAdmins, popKings, popRepost] = await Promise.all([
         getUserTiers(popAuthorIds),
