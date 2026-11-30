@@ -6,11 +6,10 @@ import AlertModal from "@/components/AlertModal";
 import ReportBlockMenu from "@/components/ReportBlockMenu";
 import { clientCache } from "@/lib/clientCache";
 import KingBadges from "@/components/KingBadges";
-import { TossHeartIcon, TossCommentIcon, TossRepostIcon, TossShareIcon, ReplyArrowIcon, SortArrowsIcon, SendUpIcon, formatCount } from "@/components/community/TossIcons";
-import { boardTone, boardShortName } from "@/lib/boardTone";
-import { renderWithMention } from "@/components/community/mention";
-import { PostDetailTour } from "@/components/tours";
+import NudgeBubble from "@/components/NudgeBubble";
 import BlindNoiseCover from "@/components/BlindNoiseCover";
+import { PostDetailTour } from "@/components/tours";
+import { renderWithMention } from "@/components/community/mention";
 import { formatRelativeTime, formatExactTime } from "@/lib/relativeTime";
 import { uploadCommunityImage, revokeUploadPreview } from "@/lib/communityUpload";
 
@@ -78,8 +77,7 @@ function MiniAvatar({ nickname, avatar, size = 30 }: { nickname: string; avatar?
         borderRadius: 999,
         overflow: "hidden",
         background: "var(--c-bg-muted)",
-        // 사진이 없을 때 첫 글자는 진한 글자색이 아니라 연한 쿨그레이로.
-        color: "#a3acb8",
+        color: "var(--c-text)",
         fontSize: Math.round(size * 0.44),
         fontWeight: 700,
         display: "inline-flex",
@@ -179,14 +177,13 @@ function OXMark({ o, size = 22 }: { o: boolean; size?: number }) {
 }
 
 // 이모지 대신 아이콘셋(public/icons/community/*.svg)으로 통일한다.
-// emoji = 댓글 입력창 위 줄에서 눌렀을 때 입력칸에 들어가는 글자(아이콘 그림과 같은 모양).
-const REACTIONS: { key: string; icon: string; label: string; emoji: string }[] = [
-  { key: "heart", icon: "heart-red", label: "좋아요", emoji: "❤️" },
-  { key: "sad", icon: "emoji-cry", label: "슬퍼요", emoji: "😢" },
-  { key: "laugh", icon: "emoji-grin", label: "웃겨요", emoji: "😁" },
-  { key: "smile", icon: "emoji-ok", label: "좋아요", emoji: "👌" },
-  { key: "devil", icon: "emoji-fire", label: "화나요", emoji: "🔥" },
-  { key: "skull", icon: "emoji-cold", label: "충격", emoji: "🥶" },
+const REACTIONS: { key: string; icon: string; label: string }[] = [
+  { key: "heart", icon: "heart-red", label: "좋아요" },
+  { key: "sad", icon: "emoji-cry", label: "슬퍼요" },
+  { key: "laugh", icon: "emoji-grin", label: "웃겨요" },
+  { key: "smile", icon: "emoji-ok", label: "좋아요" },
+  { key: "devil", icon: "emoji-fire", label: "화나요" },
+  { key: "skull", icon: "emoji-cold", label: "충격" },
 ];
 
 interface CommunityPostDetailClientProps {
@@ -201,23 +198,12 @@ export default function CommunityPostDetailClient({ postId }: CommunityPostDetai
   const [loading, setLoading] = useState(false);
   const [comment, setComment] = useState("");
   const [commentPosting, setCommentPosting] = useState(false);
-  // 토스처럼 답글도 아래 고정 입력창 하나로 쓴다: '답글'을 누르면 입력창에 파란 @닉네임이 붙는다.
-  const [replyTo, setReplyTo] = useState<{ id: string; nickname: string } | null>(null);
-  // 비밀 댓글(마이닥과 같은 자물쇠 토글) — 글쓴이·나(답글이면 원댓글 쓴이도)·관리자만 본다.
+  const [replyTargetId, setReplyTargetId] = useState("");
+  const [replyContent, setReplyContent] = useState("");
+  const [replyPosting, setReplyPosting] = useState(false);
+  // 비밀 댓글(자물쇠) — 글쓴이·나(답글이면 원댓글 쓴이도)·관리자만 본다. 댓글 칸·답글 칸 따로 켠다.
   const [secret, setSecret] = useState(false);
-  const composerRef = useRef<HTMLInputElement | null>(null);
-  const [sortOpen, setSortOpen] = useState(false);
-  // 스크롤을 내리면 헤더 아래로 그라데이션이 스르륵 나온다. 맨 위 1px 감시점이 화면에서 벗어났는지로 판단한다
-  // (페이지 스크롤이든 넓은 화면 패널 안 스크롤이든 같이 동작).
-  const topSentinelRef = useRef<HTMLDivElement | null>(null);
-  const [scrolled, setScrolled] = useState(false);
-  useEffect(() => {
-    const el = topSentinelRef.current;
-    if (!el || typeof IntersectionObserver === "undefined") return;
-    const io = new IntersectionObserver(([entry]) => setScrolled(!entry.isIntersecting));
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
+  const [replySecret, setReplySecret] = useState(false);
   const [toast, setToast] = useState("");
   const toastTimer = useRef<number | null>(null);
   const [revealBlind, setRevealBlind] = useState(false);
@@ -423,10 +409,8 @@ export default function CommunityPostDetailClient({ postId }: CommunityPostDetai
 
   async function submitComment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const typed = comment.trim();
-    if (!typed || commentPosting) return;
-    // 답글이면 '@닉네임 ' 을 앞에 붙여 저장한다(상세·알림에서 파랗게 보임).
-    const content = replyTo ? `@${replyTo.nickname} ${typed}` : typed;
+    const content = comment.trim();
+    if (!content) return;
 
     setCommentPosting(true);
     setMessage("");
@@ -435,13 +419,12 @@ export default function CommunityPostDetailClient({ postId }: CommunityPostDetai
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content, ...(replyTo ? { parentId: replyTo.id } : {}), ...(secret ? { isSecret: true } : {}) }),
+        body: JSON.stringify({ content, ...(secret ? { isSecret: true } : {}) }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "댓글을 저장하지 못했습니다.");
       if (secret) showToast("비밀 댓글을 남겼어요");
       setComment("");
-      setReplyTo(null);
       setSecret(false);
       await loadDetail();
     } catch (error) {
@@ -451,12 +434,32 @@ export default function CommunityPostDetailClient({ postId }: CommunityPostDetai
     }
   }
 
+  async function submitReply(event: FormEvent<HTMLFormElement>, parentId: string) {
+    event.preventDefault();
+    const content = replyContent.trim();
+    if (!content) return;
 
-  function startReply(target: CommunityComment) {
-    setReplyTo({ id: target.id, nickname: target.nickname });
-    setComment("");
-    // 키보드가 바로 뜨도록 같은 탭 안에서 포커스를 준다.
-    composerRef.current?.focus();
+    setReplyPosting(true);
+    setMessage("");
+    try {
+      const response = await fetch(`/api/community/posts/${encodeURIComponent(postId)}/comments`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content, parentId, ...(replySecret ? { isSecret: true } : {}) }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "답글을 저장하지 못했습니다.");
+      if (replySecret) showToast("비밀 답글을 남겼어요");
+      setReplyTargetId("");
+      setReplyContent("");
+      setReplySecret(false);
+      await loadDetail();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "답글을 저장하지 못했습니다.");
+    } finally {
+      setReplyPosting(false);
+    }
   }
 
   function showToast(text: string) {
@@ -669,8 +672,7 @@ export default function CommunityPostDetailClient({ postId }: CommunityPostDetai
     <main className="community-detail-page">
       <PostDetailTour />
       <div className="community-detail-shell">
-        <div ref={topSentinelRef} className="cpd-top-sentinel" aria-hidden="true" />
-        <header className={`community-detail-topbar${scrolled ? " is-scrolled" : ""}`}>
+        <header className="community-detail-topbar">
           <button
             type="button"
             onClick={() => router.push("/community")}
@@ -678,8 +680,8 @@ export default function CommunityPostDetailClient({ postId }: CommunityPostDetai
             className="community-detail-icon-button"
             style={iconButtonStyle}
           >
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M15 6L9 12L15 18" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M15 6L9 12L15 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>
           {/* 헤더엔 'STADY / 커뮤니티' 대신 지금 보고 있는 글 제목을 둔다 — 스크롤을 내려도
@@ -690,14 +692,14 @@ export default function CommunityPostDetailClient({ postId }: CommunityPostDetai
         </header>
 
         {message && (
-          <div style={{ margin: "12px 20px 0", border: "1px solid var(--c-brand-line-9)", background: "var(--c-brand-soft-4)", color: "var(--c-brand-deep-2)", borderRadius: 8, padding: 12, fontSize: 14, fontWeight: 500 }}>
+          <div style={{ border: "1px solid var(--c-brand-line-9)", background: "var(--c-brand-soft-4)", color: "var(--c-brand-deep-2)", borderRadius: 8, padding: 12, fontSize: 14, fontWeight: 500 }}>
             {message}
           </div>
         )}
 
         {loading && !post ? (
           // 글을 불러오는 동안 '불러오는 중...' 문구 대신 글 모양의 스켈레톤(분류·시간 / 제목 / 본문 줄 / 사진 / 공감·댓글 줄)을 보여 준다.
-          <div style={{ ...panelStyle, padding: "18px 20px" }} className="cpd-sk" role="status" aria-busy="true" aria-label="게시글을 불러오는 중">
+          <div style={panelStyle} className="cpd-sk" role="status" aria-busy="true" aria-label="게시글을 불러오는 중">
             <div className="cpd-sk-row">
               <span className="cpd-sk-b" style={{ width: 74, height: 30, borderRadius: 999 }} />
               <span className="cpd-sk-b" style={{ width: 54, height: 14 }} />
@@ -720,16 +722,11 @@ export default function CommunityPostDetailClient({ postId }: CommunityPostDetai
           </div>
         ) : post ? (
           <>
-            <article className="community-detail-panel cpd-post">
-              {/* 옛 상세 배치: 맨 위 줄 = 게시판 태그 · 시간 · ⋯ */}
-              <div className="cpd-top">
-                {post.groupName && (
-                  <span className="cpd-board" style={{ background: boardTone(post.groupName).bg, color: boardTone(post.groupName).color }}>
-                    {boardShortName(post.groupName)}
-                  </span>
-                )}
-                <span className="cpd-time" title={formatExactTime(post.createdAt)}>{formatRelativeTime(post.createdAt)}</span>
-                <span className="cpd-more">
+            <article className="community-detail-panel community-post-detail-card" style={panelStyle}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                <span style={{ borderRadius: 999, border: "1px solid var(--c-bg-muted-6)", background: "transparent", color: "var(--c-text-2c)", padding: "7px 10px", fontSize: 13, fontWeight: 700 }}>{post.groupName}</span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <span style={{ color: "var(--c-text-4)", fontSize: 12 }} title={formatExactTime(post.createdAt)}>{formatRelativeTime(post.createdAt)}</span>
                   <ReportBlockMenu
                     targetType="post"
                     postId={post.id}
@@ -860,23 +857,18 @@ export default function CommunityPostDetailClient({ postId }: CommunityPostDetai
                 </div>
               ) : (
                 <>
-                  <div className="cpd-body">
-                    <h2 className="cpd-title">
-                      {post.groupSlug === "qna" && <QBadge answered={post.commentCount > 0} />}
-                      {post.title}
-                    </h2>
-                    {/* 작성자 줄 — 사진 · 이름(게시판 색 그라데이션) · 등급 · 조회 */}
-                    <div className="cpd-author is-link" onClick={() => post.userId && router.push(`/community/user/${post.userId}`)}>
-                      <MiniAvatar nickname={post.nickname} avatar={post.avatar} size={34} />
-                      <p className="cpd-name-row">
-                        <span className="cpd-name" style={{ backgroundImage: boardTone(post.groupName).ink }}>{post.nickname}</span>
-                        <TierBadge tier={post.authorTier} />
-                        <KingBadges answer={post.authorIsAnswerKing} pick={post.authorIsPickKing} />
-                        <span className="cpd-views">· 조회 {post.viewCount ?? 0}</span>
-                      </p>
-                    </div>
-                    {post.content && <p className="cpd-content">{post.content}</p>}
+                  <h2 style={{ margin: "10px 0 0", color: "var(--c-text)", fontSize: 24, lineHeight: 1.35, fontWeight: 700 }}>
+                    {post.groupSlug === "qna" && <QBadge answered={post.commentCount > 0} />}
+                    {post.title}
+                  </h2>
+                  <div
+                    style={{ margin: "10px 0 0", display: "flex", alignItems: "center", gap: 8, cursor: post.userId ? "pointer" : undefined }}
+                    onClick={() => post.userId && router.push(`/community/user/${post.userId}`)}
+                  >
+                    <MiniAvatar nickname={post.nickname} avatar={post.avatar} size={34} />
+                    <p style={{ margin: 0, color: "var(--c-text-4)", fontSize: 13, fontWeight: 500 }}>{post.nickname}<TierBadge tier={post.authorTier} /><KingBadges answer={post.authorIsAnswerKing} pick={post.authorIsPickKing} /> · 조회 {post.viewCount ?? 0}</p>
                   </div>
+                  <p style={{ margin: "16px 0", color: "var(--c-text-2c)", fontSize: 16, lineHeight: 1.7, whiteSpace: "pre-wrap" }}>{post.content}</p>
                   {(() => {
                     const isOwner = !!post.userId && currentUserId === post.userId;
                     if (!isOwner && !isAdmin) return null;
@@ -1056,110 +1048,134 @@ export default function CommunityPostDetailClient({ postId }: CommunityPostDetai
                 </div>
               )}
 
-              <div className="cpd-actions" data-tour="cd-actions">
-                <button type="button" className={`cpd-pill${post.myReaction ? " is-liked" : ""}`} aria-label="좋아요" aria-pressed={!!post.myReaction} onClick={() => react("heart")}>
-                  <TossHeartIcon filled={!!post.myReaction} />
-                  <span>좋아요 {formatCount(post.likeCount || 0)}</span>
-                </button>
-                <button type="button" className="cpd-pill" aria-label="댓글" onClick={() => composerRef.current?.focus()}>
-                  <TossCommentIcon />
-                  <span>댓글 {formatCount(post.commentCount || 0)}</span>
-                </button>
-                <button type="button" className={`cpd-pill${post.myReposted ? " is-reposted" : ""}`} aria-label="리포스트" aria-pressed={!!post.myReposted} onClick={toggleRepost}>
-                  <TossRepostIcon />
-                  {(post.repostCount || 0) > 0 && <span>{formatCount(post.repostCount || 0)}</span>}
-                </button>
-                <button type="button" className="cpd-pill is-icon" aria-label="공유" onClick={sharePostLink}>
-                  <TossShareIcon />
-                </button>
+              <div style={{ marginTop: 16, display: "grid", gap: 8 }}>
+                <NudgeBubble
+                  icon="xp-like"
+                  text="공감하면 작성자에게 경험치 +2"
+                  tailAlign="start"
+                  tailInset={18}
+                  compact
+                  style={{ justifySelf: "start", marginBottom: -4 }}
+                />
+                <div data-tour="cd-actions" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", position: "relative" }}>
+                  <button
+                    type="button"
+                    className="community-action-button"
+                    onClick={() => react("heart")}
+                    style={actionButtonStyle(!!post.myReaction)}
+                  >
+                    <ReactionIcon name={post.myReaction ? reactionIcon(post.myReaction) : "heart-grey"} size={18} />
+                    {post.myReaction ? reactionLabel(post.myReaction) : "좋아요"} {post.likeCount}
+                  </button>
+                  <button
+                    type="button"
+                    className="community-action-button"
+                    aria-pressed={!!post.myReposted}
+                    onClick={toggleRepost}
+                    style={{ ...actionButtonStyle(false), ...(post.myReposted ? { color: "#03a94d", border: "1px solid rgba(3,169,77,0.4)" } : null) }}
+                  >
+                    <RepostGlyph />
+                    리포스트 {post.repostCount || 0}
+                  </button>
+                  <button type="button" className="community-action-button" onClick={sharePostLink} style={actionButtonStyle(false)}>
+                    <ShareGlyph />
+                    공유
+                  </button>
+                  <span style={{ color: "var(--c-text-3)", fontSize: 13, fontWeight: 600 }}>댓글 {post.commentCount}</span>
+                </div>
+                {post.likeCount > 0 && (
+                  <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                    {REACTIONS.filter((r) => (post.reactionCounts[r.key] || 0) > 0).map((r) => (
+                      <span key={r.key} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 13, color: "var(--c-text-3)", fontWeight: 500 }}>
+                        <ReactionIcon name={r.icon} size={15} /> {post.reactionCounts[r.key]}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             </article>
 
-            <div className="cpd-band" aria-hidden="true" />
-            <section className="community-detail-panel cpd-comments">
-              <h2 className="cpd-c-title">댓글 <span>{formatCount(post.commentCount || 0)}</span></h2>
-
-              {/* 댓글 입력 — 옛 상세처럼 댓글 칸 맨 위에. 답글이면 파란 @닉네임. */}
-              <div className="cpd-composer" data-tour="cd-compose">
-                <form className="cpd-compose" onSubmit={submitComment}>
-                  <MiniAvatar nickname={me?.nickname ?? "나"} avatar={me?.avatar ?? null} size={40} />
-                  <div className="cpd-bar" data-secret={secret || undefined}>
-                    <button
-                      type="button"
-                      className="cpd-secret"
-                      aria-pressed={secret}
-                      aria-label={secret ? "비밀 댓글 끄기" : "비밀 댓글로 쓰기"}
-                      title="비밀 댓글"
-                      onClick={() => setSecret((v) => { if (!v) showToast("비밀 댓글은 글쓴이와 나만 볼 수 있어요"); return !v; })}
-                    >
-                      <LockGlyph size={18} />
-                    </button>
-                    {replyTo && (
-                      <button type="button" className="cpd-mention" onClick={() => setReplyTo(null)} aria-label={`${replyTo.nickname}님 답글 취소`}>
-                        @{replyTo.nickname}
-                      </button>
-                    )}
-                    <input
-                      ref={composerRef}
-                      className="cpd-input"
-                      value={comment}
-                      onChange={(event) => setComment(event.target.value)}
-                      placeholder={replyTo ? "" : secret ? "비밀 댓글 · 글쓴이와 나만 봐요" : "댓글로 의견을 남겨보세요"}
-                      enterKeyHint="send"
-                      aria-label={replyTo ? `${replyTo.nickname}님에게 답글` : "댓글"}
-                    />
-                    <button type="submit" className="cpd-send" disabled={commentPosting || !comment.trim()} aria-label="등록">
-                      <SendUpIcon />
-                    </button>
+            <section className="community-detail-panel" style={panelStyle}>
+              <h2 style={{ margin: 0, color: "var(--c-text)", fontSize: 18, fontWeight: 700 }}>댓글</h2>
+              <NudgeBubble
+                icon="xp-comment"
+                text="댓글 남기고 경험치 쌓기"
+                xp={3}
+                tailAlign="start"
+                tailInset={20}
+                style={{ justifySelf: "start", margin: "-6px 0 -8px" }}
+              />
+              <form onSubmit={submitComment} style={{ display: "grid", gap: 10 }} data-tour="cd-compose">
+                {me && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <MiniAvatar nickname={me.nickname} avatar={me.avatar} size={26} />
+                    <span style={{ fontSize: 13.5, fontWeight: 700, color: "var(--c-text-2c)" }}>{me.nickname}</span>
+                    <span style={{ fontSize: 12, color: "var(--c-text-5)" }}>(으)로 작성</span>
                   </div>
-                </form>
-              </div>
-
-              <div className="cpd-sort-wrap" data-tour="cd-sort">
-                <button type="button" className="cpd-sort" aria-haspopup="listbox" aria-expanded={sortOpen} onClick={() => setSortOpen((v) => !v)}>
-                  {COMMENT_SORTS.find((x) => x.key === commentSort)?.label}
-                  <SortArrowsIcon />
-                </button>
-                {sortOpen && (
-                  <>
-                    <div className="cpd-sort-backdrop" onClick={() => setSortOpen(false)} />
-                    <div className="cpd-sort-menu" role="listbox">
-                      {COMMENT_SORTS.map((x) => (
-                        <button
-                          key={x.key}
-                          type="button"
-                          role="option"
-                          aria-selected={commentSort === x.key}
-                          className={`cpd-sort-item${commentSort === x.key ? " on" : ""}`}
-                          onClick={() => {
-                            setSortOpen(false);
-                            changeCommentSort(x.key);
-                          }}
-                        >
-                          {x.label}
-                        </button>
-                      ))}
-                    </div>
-                  </>
                 )}
-              </div>
-
-
-              {comments.length === 0 ? (
-                <div style={{ textAlign: "center", padding: "36px 0 24px" }}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src="/icons/toss/sleeping.svg" alt="" width={44} height={44} style={{ display: "block", margin: "0 auto 8px" }} />
-                  <p style={{ margin: 0, color: "var(--c-text-4)", fontSize: 14, fontWeight: 600, lineHeight: 1.5 }}>댓글이 자고있나봐요<br />깨워주세요!</p>
+                <textarea
+                  value={comment}
+                  onChange={(event) => setComment(event.target.value)}
+                  placeholder={secret ? "비밀 댓글 · 글쓴이와 나만 봐요" : "댓글을 입력해주세요"}
+                  rows={3}
+                  style={{ ...inputStyle, resize: "vertical", lineHeight: 1.55 }}
+                />
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <SecretToggle
+                    on={secret}
+                    onToggle={() => setSecret((v) => { if (!v) showToast("비밀 댓글은 글쓴이와 나만 볼 수 있어요"); return !v; })}
+                  />
+                  <button type="submit" className="community-primary-button" disabled={commentPosting || !comment.trim()} style={{ ...primaryButtonStyle, flex: 1 }}>
+                    {commentPosting ? "등록 중..." : "댓글 등록"}
+                  </button>
                 </div>
-              ) : (
-                <div className="cpd-clist">
-                  {comments.map((item) => (
+              </form>
+
+              {comments.length > 0 && (
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }} data-tour="cd-sort">
+                  {COMMENT_SORTS.map((s) => {
+                    const on = commentSort === s.key;
+                    return (
+                      <button
+                        key={s.key}
+                        type="button"
+                        onClick={() => changeCommentSort(s.key)}
+                        aria-selected={on}
+                        style={{
+                          border: `1px solid ${on ? "var(--c-inverse)" : "var(--c-border)"}`,
+                          background: on ? "var(--c-inverse)" : "transparent",
+                          color: on ? "#fff" : "var(--c-text-3)",
+                          borderRadius: 999,
+                          padding: "6px 12px",
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {s.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div style={{ display: "grid", gap: 10 }}>
+                {comments.length === 0 ? (
+                  <div style={{ textAlign: "center" }}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src="/icons/toss/sleeping.svg" alt="" width={44} height={44} style={{ display: "block", margin: "0 auto 8px" }} />
+                    <p style={{ margin: 0, color: "var(--c-text-4)", fontSize: 14, fontWeight: 600, lineHeight: 1.5 }}>댓글이 자고있나봐요<br />깨워주세요!</p>
+                  </div>
+                ) : (
+                  comments.map((item) => (
                     <CommentItem
                       key={item.id}
                       comment={item}
                       currentUserId={currentUserId}
                       onBlocked={() => loadDetail()}
-                      activeReplyId={replyTo?.id ?? ""}
+                      replyTargetId={replyTargetId}
+                      replyContent={replyContent}
+                      replyPosting={replyPosting}
                       isAdmin={isAdmin}
                       canPin={!!post && (isAdmin || (!!currentUserId && post.userId === currentUserId))}
                       isPinned={post?.pinnedCommentId === item.id}
@@ -1180,14 +1196,20 @@ export default function CommunityPostDetailClient({ postId }: CommunityPostDetai
                       onSubmitEdit={submitCommentEdit}
                       onDelete={(id) => setDeleteCommentId(id)}
                       onToggleLike={toggleCommentLike}
-                      onReply={startReply}
+                      onOpenReply={(id) => {
+                        setReplyTargetId((current) => (current === id ? "" : id));
+                        setReplyContent("");
+                        setReplySecret(false);
+                      }}
+                      onReplyChange={setReplyContent}
+                      onSubmitReply={submitReply}
+                      replySecret={replySecret}
+                      onToggleReplySecret={() => setReplySecret((v) => !v)}
                     />
-                  ))}
-                </div>
-              )}
+                  ))
+                )}
+              </div>
             </section>
-
-            {toast && <div className="cpd-toast" role="status">{toast}</div>}
           </>
         ) : (
           <div style={panelStyle}>
@@ -1195,7 +1217,10 @@ export default function CommunityPostDetailClient({ postId }: CommunityPostDetai
           </div>
         )}
       </div>
+      {toast && <div className="cpd-toast" role="status">{toast}</div>}
       <style>{`
+        .cpd-c-secret { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; height: 20px; padding: 0 6px; border-radius: 5px; background: var(--c-bg-muted-2, #f2f4f6); color: var(--c-text-3, #6b7684); font-size: 12px; font-weight: 600; }
+        .cpd-toast { position: fixed; left: 50%; bottom: calc(40px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 300; padding: 12px 18px; border-radius: 12px; background: rgba(25, 31, 40, 0.92); color: #fff; font-size: 15px; font-weight: 600; white-space: nowrap; pointer-events: none; }
         /* 글 불러오는 중 스켈레톤 — 천천히 숨 쉬듯 밝아졌다 어두워진다 */
         .cpd-sk-row { display: flex; align-items: center; justify-content: space-between; }
         .cpd-sk-b { display: block; border-radius: 8px; background: var(--c-bg-muted-6, rgba(0,0,0,0.06)); animation: cpdSkPulse 1.4s ease-in-out infinite; }
@@ -1205,12 +1230,13 @@ export default function CommunityPostDetailClient({ postId }: CommunityPostDetai
           min-height: 100vh;
           background: var(--c-bg);
           color: var(--c-text);
-          padding: 0 0 calc(40px + env(safe-area-inset-bottom, 0px));
+          padding: 0 16px calc(120px + env(safe-area-inset-bottom, 0px));
         }
         .community-detail-shell {
           max-width: 760px;
           margin: 0 auto;
-          display: block;
+          display: grid;
+          gap: 14px;
           padding-top: calc(62px + env(safe-area-inset-top, 0px));
         }
         .community-detail-topbar {
@@ -1227,30 +1253,18 @@ export default function CommunityPostDetailClient({ postId }: CommunityPostDetai
           margin: 0;
           transform: translateX(-50%);
           padding: calc(14px + env(safe-area-inset-top, 0px)) 16px 12px;
-          background: transparent;
+          background: var(--c-bg-a88);
+          border-bottom: 1px solid rgba(229, 231, 235, 0.8);
+          backdrop-filter: blur(18px);
+          -webkit-backdrop-filter: blur(18px);
         }
-        /* 맨 위에서는 배경·테두리가 없다. 스크롤을 내리면 배경색이 위에서 아래로 옅어지는 그라데이션이 스르륵 나온다. */
-        .community-detail-topbar::before {
-          content: "";
-          position: absolute;
-          top: 0;
-          left: 0;
-          right: 0;
-          height: calc(100% + 22px);
-          background: linear-gradient(to bottom, var(--c-bg) 0%, var(--c-bg) 55%, transparent 100%);
-          opacity: 0;
-          transition: opacity 0.28s ease;
-          pointer-events: none;
-        }
-        .community-detail-topbar.is-scrolled::before { opacity: 1; }
-        .community-detail-topbar > * { position: relative; z-index: 1; }
-        .cpd-top-sentinel { position: absolute; top: 0; left: 0; width: 1px; height: 1px; pointer-events: none; }
         .community-detail-icon-button {
           flex-shrink: 0;
           transition: background-color 0.14s ease, color 0.14s ease;
         }
         .community-detail-icon-button:active {
-          opacity: 0.5;
+          background: var(--c-bg-muted-20) !important;
+          color: var(--c-text-2) !important;
         }
         .community-detail-title {
           margin: 0;
@@ -1295,8 +1309,9 @@ export default function CommunityPostDetailClient({ postId }: CommunityPostDetai
           background: var(--c-bg-soft);
         }
         .community-detail-icon-button:hover {
-          background: transparent !important;
-          border-color: transparent !important;
+          background: var(--c-bg-soft) !important;
+          border-color: var(--c-border-strong) !important;
+          transform: translateX(-1px);
         }
         .community-action-button,
         .community-primary-button,
@@ -1318,79 +1333,10 @@ export default function CommunityPostDetailClient({ postId }: CommunityPostDetai
         }
         .community-action-button:active,
         .community-primary-button:active,
-        .community-reply-button:active {
+        .community-reply-button:active,
+        .community-detail-icon-button:active {
           transform: scale(0.97);
         }
-        .rp-btn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 2px; border: none; background: none; color: #6B7684; font-size: 15px; font-weight: 500; letter-spacing: -0.2px; cursor: pointer; font-family: inherit; -webkit-tap-highlight-color: transparent; }
-        /* ── 토스식 글 상세(프리티풀 tdet 와 같은 문법) ── */
-        .cpd-post { padding: 16px 20px 0; display: grid; gap: 14px; }
-        /* 맨 위 줄: 게시판 태그 · 시간 · ⋯ (옛 상세 배치, 지금 톤) */
-        .cpd-top { display: flex; align-items: center; gap: 8px; }
-        .cpd-board { display: inline-flex; align-items: center; height: 28px; padding: 0 11px; border-radius: 999px; font-size: 13.5px; font-weight: 700; letter-spacing: -0.2px; white-space: nowrap; }
-        .cpd-time { color: var(--c-text-4c, #8b95a1); font-size: 14px; font-weight: 500; letter-spacing: -0.2px; }
-        .cpd-author { display: flex; align-items: center; gap: 9px; min-width: 0; }
-        .cpd-author.is-link { cursor: pointer; }
-        .cpd-views { margin-left: 4px; color: var(--c-text-4c, #8b95a1); font-size: 14px; font-weight: 500; -webkit-text-fill-color: currentColor; }
-        .cpd-name-row { margin: 0; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; font-size: 15.5px; font-weight: 700; letter-spacing: -0.3px; }
-        .cpd-name { min-width: 0; overflow-wrap: anywhere; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: transparent; }
-        .cpd-body { display: grid; gap: 14px; }
-        .cpd-title { margin: 0; color: var(--c-text); font-size: 23px; line-height: 1.4; font-weight: 700; letter-spacing: -0.5px; }
-        .cpd-content { margin: 0; color: var(--c-text); font-size: 17.5px; line-height: 1.7; letter-spacing: -0.3px; white-space: pre-wrap; overflow-wrap: anywhere; }
-        .cpd-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 4px 0 18px; }
-        .cpd-pill { display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 14px 0 11px; border: none; border-radius: 999px; background: var(--c-bg-muted-2, #f2f4f6); color: var(--c-text-3, #6b7684); font-size: 14.5px; font-weight: 600; letter-spacing: -0.2px; cursor: pointer; font-family: inherit; -webkit-tap-highlight-color: transparent; transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease; }
-        .cpd-pill svg { width: 20px; height: 20px; }
-        .cpd-pill:active { transform: scale(0.96); }
-        .cpd-pill.is-icon { width: 38px; padding: 0; justify-content: center; }
-        .cpd-pill.is-liked { color: #f04452; background: rgba(240, 68, 82, 0.1); }
-        .cpd-pill.is-reposted { color: #03a94d; background: rgba(3, 169, 77, 0.1); }
-        .cpd-pill.is-reposted svg { animation: repostSpin 0.55s cubic-bezier(0.34, 1.56, 0.64, 1); }
-        @keyframes repostSpin { from { transform: rotate(-180deg) scale(0.7); } to { transform: none; } }
-        .cpd-more { margin-left: auto; display: inline-flex; }
-        .cpd-band { height: 10px; background: var(--c-bg-muted-2, #f2f4f6); }
-        .cpd-comments { padding: 0 20px; }
-        .cpd-c-title { margin: 20px 0 12px; color: var(--c-text); font-size: 18px; font-weight: 700; letter-spacing: -0.3px; }
-        .cpd-c-title span { color: #3182f6; }
-        .cpd-composer { padding-bottom: 2px; }
-        .cpd-sort-wrap { position: relative; display: inline-block; padding: 18px 0 8px; }
-        .cpd-sort { display: inline-flex; align-items: center; gap: 4px; padding: 6px 0; border: none; background: none; color: var(--c-text-3, #6b7684); font-size: 17px; font-weight: 500; letter-spacing: -0.3px; cursor: pointer; font-family: inherit; }
-        .cpd-sort-backdrop { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 55; }
-        .cpd-sort-menu { position: absolute; top: calc(100% - 4px); left: 0; z-index: 60; min-width: 150px; display: grid; padding: 8px; background: var(--c-bg, #fff); border-radius: 18px; box-shadow: 0 16px 48px rgba(15, 23, 42, 0.14), 0 2px 10px rgba(15, 23, 42, 0.05); animation: cpdMenuIn 0.28s cubic-bezier(0.33, 1, 0.68, 1) backwards; transform-origin: top left; }
-        .cpd-sort-item { display: flex; align-items: center; padding: 11px 12px; border: none; background: none; border-radius: 12px; color: var(--c-text-2c, #333d4b); font-size: 16px; font-weight: 500; text-align: left; cursor: pointer; font-family: inherit; }
-        .cpd-sort-item.on { color: #3182f6; font-weight: 700; }
-        @keyframes cpdMenuIn { from { opacity: 0; transform: scale(0.92); } to { opacity: 1; transform: scale(1); } }
-        .cpd-clist { display: grid; }
-        .cpd-c { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 18px 0 14px; }
-        .cpd-c.is-reply { padding: 14px 0 6px; }
-        .cpd-c.is-pinned { background: var(--c-warn-soft, transparent); margin: 0 -20px; padding-left: 20px; padding-right: 20px; }
-        .cpd-c-main { min-width: 0; flex: 1; }
-        .cpd-c-pin { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 4px; font-size: 12px; font-weight: 700; color: var(--c-warn-d, #b45309); }
-        .cpd-c-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0; }
-        .cpd-c-name { color: var(--c-text-3, #6b7684); font-size: 16px; font-weight: 700; letter-spacing: -0.3px; }
-        .cpd-c-time { margin-left: 5px; color: var(--c-text-4c, #8b95a1); font-size: 15px; font-weight: 500; }
-        .cpd-c-text { margin: 4px 0 0; color: var(--c-text); font-size: 17px; line-height: 1.6; letter-spacing: -0.3px; white-space: pre-wrap; overflow-wrap: anywhere; }
-        /* 하트·답글 줄은 사진 아래 왼쪽 선부터(본문 칸 안에 두면 사진 폭만큼 밀린다) */
-        .cpd-c-acts { flex-basis: 100%; display: flex; align-items: center; gap: 16px; margin-top: 8px; color: #6b7684; }
-        .cpd-c-secret { display: inline-flex; align-items: center; gap: 3px; height: 20px; margin-left: 6px; padding: 0 6px; border-radius: 5px; background: var(--c-bg-muted-2, #f2f4f6); color: var(--c-text-3, #6b7684); font-size: 12px; font-weight: 600; }
-        .cpd-c-like { display: inline-flex; align-items: center; gap: 4px; padding: 4px 2px; border: none; background: none; color: inherit; font-size: 15px; font-weight: 500; font-family: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-        .cpd-c-like.is-liked { color: #f04452; }
-        .cpd-c-text-btn { padding: 4px 2px; border: none; background: none; color: #6b7684; font-size: 14px; font-weight: 600; font-family: inherit; cursor: pointer; }
-        .cpd-c-text-btn.is-danger { color: var(--c-danger-b, #e8544e); }
-        .cpd-c-replies { margin-top: 2px; }
-        .cpd-c.is-active > .cpd-c-main > .cpd-c-text { background: rgba(49, 130, 246, 0.07); border-radius: 8px; }
-        /* 아래 고정 입력 영역 */
-        .cpd-compose { display: flex; align-items: center; gap: 10px; }
-        .cpd-bar { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; box-sizing: border-box; height: 52px; padding: 8px 8px 8px 8px; border-radius: 26px; background: var(--c-bg-muted-2, #f2f4f6); transition: box-shadow 0.15s ease; }
-        .cpd-bar[data-secret] { box-shadow: inset 0 0 0 1.5px rgba(49, 130, 246, 0.45); }
-        .cpd-secret { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: none; border-radius: 18px; background: transparent; color: var(--c-text-5, #b0b8c1); cursor: pointer; transition: color 0.15s ease, background 0.15s ease, transform 0.12s ease; -webkit-tap-highlight-color: transparent; }
-        .cpd-secret:active { transform: scale(0.92); }
-        .cpd-secret[aria-pressed="true"] { color: #3182f6; background: var(--c-bg, #fff); }
-        .cpd-mention { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; border: none; background: none; color: #3182f6; font-size: 16px; font-weight: 500; letter-spacing: -0.2px; font-family: inherit; cursor: pointer; }
-        .cpd-input { flex: 1; min-width: 0; height: 36px; border: none; outline: none; background: transparent; color: var(--c-text); font-size: 16px; font-family: inherit; caret-color: #3182f6; padding: 0; }
-        .cpd-input::placeholder { color: var(--c-text-5, #b0b8c1); }
-        .cpd-send { flex: none; width: 48px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border: none; border-radius: 18px; background: #3182f6; cursor: pointer; transition: background 0.15s ease, transform 0.12s ease; }
-        .cpd-send:active:not(:disabled) { transform: scale(0.94); }
-        .cpd-send:disabled { background: #d1d6db; cursor: default; }
-        .cpd-toast { position: fixed; left: 50%; bottom: calc(40px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 300; padding: 12px 18px; border-radius: 12px; background: rgba(25, 31, 40, 0.92); color: #fff; font-size: 15px; font-weight: 600; white-space: nowrap; pointer-events: none; }
         @keyframes communityDetailIn {
           from { opacity: 0; transform: translateY(7px); }
           to { opacity: 1; transform: translateY(0); }
@@ -1436,8 +1382,9 @@ export default function CommunityPostDetailClient({ postId }: CommunityPostDetai
 
 interface CommentItemProps {
   comment: CommunityComment;
-  /** 지금 아래 입력창이 답글을 달고 있는 댓글 id(강조용). */
-  activeReplyId: string;
+  replyTargetId: string;
+  replyContent: string;
+  replyPosting: boolean;
   isAdmin: boolean;
   /** 글쓴이(또는 관리자)만 댓글을 고정할 수 있다. 답글은 대상이 아니다. */
   canPin?: boolean;
@@ -1453,17 +1400,22 @@ interface CommentItemProps {
   onSubmitEdit: (id: string) => void;
   onDelete: (id: string) => void;
   onToggleLike: (id: string) => void;
-  onReply: (comment: CommunityComment) => void;
+  onOpenReply: (id: string) => void;
+  onReplyChange: (value: string) => void;
+  onSubmitReply: (event: FormEvent<HTMLFormElement>, parentId: string) => void;
   currentUserId: string | null;
   /** 차단 후 댓글 목록을 다시 불러온다. */
   onBlocked: () => void;
+  replySecret?: boolean;
+  onToggleReplySecret?: () => void;
   depth?: number;
 }
 
-// 토스식 댓글 한 줄: 아바타 · 이름 · 시간 / 본문 / 하트 · 답글 · ⋯ (하트 줄은 사진 아래 왼쪽 선부터). 답글도 같은 왼쪽 선.
 function CommentItem({
   comment,
-  activeReplyId,
+  replyTargetId,
+  replyContent,
+  replyPosting,
   isAdmin,
   canPin = false,
   isPinned = false,
@@ -1478,123 +1430,164 @@ function CommentItem({
   onSubmitEdit,
   onDelete,
   onToggleLike,
-  onReply,
+  onOpenReply,
+  onReplyChange,
+  onSubmitReply,
   currentUserId,
   onBlocked,
+  replySecret = false,
+  onToggleReplySecret,
   depth = 0,
 }: CommentItemProps) {
   const router = useRouter();
   const goProfile = () => { if (comment.userId) router.push(`/community/user/${comment.userId}`); };
   const isEditing = editingCommentId === comment.id;
-  const rowClass = `cpd-c${depth > 0 ? " is-reply" : ""}${isPinned ? " is-pinned" : ""}${activeReplyId === comment.id ? " is-active" : ""}`;
-  // 답글도 댓글과 같은 왼쪽 선에 놓는다 — 부모 본문 칸 안에 넣으면 사진 폭만큼 오른쪽으로 밀린다.
   return (
-    <>
-    <div className={rowClass}>
-      <span onClick={goProfile} style={{ cursor: comment.userId ? "pointer" : undefined, flexShrink: 0, display: "inline-flex", alignSelf: "flex-start" }}>
-        <MiniAvatar nickname={comment.nickname} avatar={comment.avatar} size={44} />
-      </span>
-      <div className="cpd-c-main">
-        {isPinned && (
-          <div className="cpd-c-pin">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/icons/pin-star.svg" alt="" width={14} height={14} style={{ display: "block" }} />
-            고정
-          </div>
-        )}
-        <div className="cpd-c-head">
-          <strong className="cpd-c-name" onClick={goProfile} style={{ cursor: comment.userId ? "pointer" : undefined }}>{comment.nickname}</strong>
-          <TierBadge tier={comment.authorTier} />
-          <KingBadges answer={comment.authorIsAnswerKing} pick={comment.authorIsPickKing} />
-          <span className="cpd-c-time" title={formatExactTime(comment.createdAt)}>· {formatRelativeTime(comment.createdAt)}</span>
-          {comment.isSecret && <span className="cpd-c-secret"><LockGlyph size={12} />비밀</span>}
+    <div style={isPinned ? { ...commentBoxStyle, background: "var(--c-warn-soft)", border: "1px solid var(--c-warn-line)", borderRadius: 14, padding: 14 } : commentBoxStyle}>
+      {isPinned && (
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 4, marginBottom: 6 }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/icons/pin-star.svg" alt="" width={15} height={15} style={{ display: "block" }} />
+          <span style={{ fontSize: 11.5, fontWeight: 700, color: "var(--c-warn-d)" }}>고정</span>
         </div>
-        {isEditing ? (
-          <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
-            <textarea
-              value={editCommentContent}
-              onChange={(event) => onEditChange(event.target.value)}
-              rows={3}
-              style={{ ...inputStyle, resize: "vertical", lineHeight: 1.55 }}
-            />
-            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-              <button type="button" onClick={onCancelEdit} style={{ ...smallActionButtonStyle(false), cursor: "pointer" }}>취소</button>
-              <button
-                type="button"
-                onClick={() => onSubmitEdit(comment.id)}
-                disabled={commentActionBusy || !editCommentContent.trim()}
-                style={{ ...smallActionButtonStyle(true), cursor: "pointer", opacity: commentActionBusy ? 0.6 : 1 }}
-              >
-                {commentActionBusy ? "저장 중..." : "저장"}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <p className="cpd-c-text">{renderWithMention(comment.content)}</p>
-        )}
+      )}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0, cursor: comment.userId ? "pointer" : undefined }} onClick={goProfile}>
+          <MiniAvatar nickname={comment.nickname} avatar={comment.avatar} size={28} />
+          <strong style={{ color: "var(--c-text)", fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{comment.nickname}<TierBadge tier={comment.authorTier} /><KingBadges answer={comment.authorIsAnswerKing} pick={comment.authorIsPickKing} /></strong>
+          {comment.isSecret && <span className="cpd-c-secret"><LockGlyph size={12} />비밀</span>}
+        </span>
+        <span style={{ color: "var(--c-text-4c)", fontSize: 12, flexShrink: 0 }} title={formatExactTime(comment.createdAt)}>{formatRelativeTime(comment.createdAt)}</span>
       </div>
-      <div className="cpd-c-acts">
-        <button type="button" className={`cpd-c-like${comment.likedByMe ? " is-liked" : ""}`} aria-label="공감" aria-pressed={comment.likedByMe} onClick={() => onToggleLike(comment.id)}>
-          <TossHeartIcon filled={comment.likedByMe} />
-          {comment.likeCount > 0 && <span>{formatCount(comment.likeCount)}</span>}
+      {isEditing ? (
+        <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
+          <textarea
+            value={editCommentContent}
+            onChange={(event) => onEditChange(event.target.value)}
+            rows={3}
+            style={{ ...inputStyle, resize: "vertical", lineHeight: 1.55 }}
+          />
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+            <button type="button" onClick={onCancelEdit} style={{ ...smallActionButtonStyle(false), cursor: "pointer" }}>취소</button>
+            <button
+              type="button"
+              onClick={() => onSubmitEdit(comment.id)}
+              disabled={commentActionBusy || !editCommentContent.trim()}
+              style={{ ...smallActionButtonStyle(true), cursor: "pointer", opacity: commentActionBusy ? 0.6 : 1 }}
+            >
+              {commentActionBusy ? "저장 중..." : "저장"}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <p style={{ margin: "8px 0 0", color: "var(--c-text-2c)", fontSize: 15, lineHeight: 1.65, whiteSpace: "pre-wrap" }}>{renderWithMention(comment.content)}</p>
+      )}
+      <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap", alignItems: "center" }}>
+        <button type="button" className="community-action-button" onClick={() => onToggleLike(comment.id)} style={smallActionButtonStyle(comment.likedByMe)}>
+          공감 {comment.likeCount}
         </button>
-        <button type="button" className="rp-btn" data-tour={depth === 0 ? "cd-reply" : undefined} onClick={() => onReply(comment)}>
-          <ReplyArrowIcon />
+        <button type="button" className="community-reply-button" data-tour={depth === 0 ? "cd-reply" : undefined} onClick={() => onOpenReply(comment.id)} style={smallActionButtonStyle(false)}>
           답글
         </button>
-        {canPin && depth === 0 && (
-          <button type="button" className="cpd-c-text-btn" onClick={() => onTogglePin?.(comment.id)} disabled={pinBusy}>
+        <ReportBlockMenu
+          targetType="comment"
+          commentId={comment.id}
+          targetUserId={comment.userId}
+          targetNickname={comment.nickname}
+          currentUserId={currentUserId}
+          onBlocked={onBlocked}
+          compact
+        />
+        {canPin && (
+          <button
+            type="button"
+            onClick={() => onTogglePin?.(comment.id)}
+            disabled={pinBusy}
+            style={{
+              ...smallActionButtonStyle(isPinned),
+              display: "inline-flex", alignItems: "center", gap: 4,
+              cursor: pinBusy ? "default" : "pointer", opacity: pinBusy ? 0.6 : 1,
+            }}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/icons/pin-star.svg" alt="" width={14} height={14} style={{ display: "block" }} />
             {isPinned ? "고정 해제" : "고정"}
           </button>
         )}
         {isAdmin && !isEditing && (
-          <>
-            <button type="button" className="cpd-c-text-btn" onClick={() => onStartEdit(comment)}>수정</button>
-            <button type="button" className="cpd-c-text-btn is-danger" onClick={() => onDelete(comment.id)}>삭제</button>
-          </>
+          <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6, alignItems: "center" }}>
+            <span style={{ padding: "2px 7px", borderRadius: 999, background: "var(--c-brand-soft-3)", color: "var(--c-brand-deep)", fontSize: 10.5, fontWeight: 700 }}>관리자</span>
+            <button type="button" onClick={() => onStartEdit(comment)} style={{ border: "none", background: "none", color: "var(--c-brand)", fontSize: 12.5, fontWeight: 700, cursor: "pointer", padding: "4px 2px" }}>
+              수정
+            </button>
+            <button type="button" onClick={() => onDelete(comment.id)} style={{ border: "none", background: "none", color: "var(--c-danger-b)", fontSize: 12.5, fontWeight: 700, cursor: "pointer", padding: "4px 2px" }}>
+              삭제
+            </button>
+          </span>
         )}
-        <span className="cpd-more">
-          <ReportBlockMenu
-            targetType="comment"
-            commentId={comment.id}
-            targetUserId={comment.userId}
-            targetNickname={comment.nickname}
-            currentUserId={currentUserId}
-            onBlocked={onBlocked}
-            variant="dots"
-          />
-        </span>
       </div>
+
+      {replyTargetId === comment.id && (
+        <form onSubmit={(event) => onSubmitReply(event, comment.id)} style={{ display: "grid", gap: 8, marginTop: 10 }}>
+          <NudgeBubble
+            icon="xp-comment"
+            text="답글도 경험치가 쌓여요"
+            xp={3}
+            tailAlign="start"
+            tailInset={16}
+            compact
+            style={{ justifySelf: "start", marginBottom: -6 }}
+          />
+          <textarea
+            value={replyContent}
+            onChange={(event) => onReplyChange(event.target.value)}
+            placeholder={replySecret ? "비밀 답글 · 글쓴이와 나만 봐요" : "답글을 입력해주세요"}
+            rows={2}
+            style={{ ...inputStyle, resize: "vertical", lineHeight: 1.55 }}
+          />
+          <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "flex-end" }}>
+            {onToggleReplySecret && <SecretToggle on={replySecret} onToggle={onToggleReplySecret} />}
+            <button type="submit" className="community-primary-button" disabled={replyPosting || !replyContent.trim()} style={{ ...primaryButtonStyle, padding: "10px 12px" }}>
+              {replyPosting ? "등록 중..." : "답글 등록"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {comment.replies.length > 0 && (
+        <div style={{ display: "grid", gap: 8, marginTop: 10, paddingLeft: 12, borderLeft: "2px solid var(--c-border)" }}>
+          {comment.replies.map((reply) => (
+            <CommentItem
+              key={reply.id}
+              comment={reply}
+              currentUserId={currentUserId}
+              onBlocked={onBlocked}
+              replyTargetId={replyTargetId}
+              replyContent={replyContent}
+              replyPosting={replyPosting}
+              isAdmin={isAdmin}
+              editingCommentId={editingCommentId}
+              editCommentContent={editCommentContent}
+              commentActionBusy={commentActionBusy}
+              onStartEdit={onStartEdit}
+              onEditChange={onEditChange}
+              onCancelEdit={onCancelEdit}
+              onSubmitEdit={onSubmitEdit}
+              onDelete={onDelete}
+              onToggleLike={onToggleLike}
+              onOpenReply={onOpenReply}
+              onReplyChange={onReplyChange}
+              onSubmitReply={onSubmitReply}
+              replySecret={replySecret}
+              onToggleReplySecret={onToggleReplySecret}
+              depth={depth + 1}
+            />
+          ))}
+        </div>
+      )}
     </div>
-    {comment.replies.length > 0 && (
-      <div className="cpd-c-replies">
-        {comment.replies.map((reply) => (
-          <CommentItem
-            key={reply.id}
-            comment={reply}
-            currentUserId={currentUserId}
-            onBlocked={onBlocked}
-            activeReplyId={activeReplyId}
-            isAdmin={isAdmin}
-            editingCommentId={editingCommentId}
-            editCommentContent={editCommentContent}
-            commentActionBusy={commentActionBusy}
-            onStartEdit={onStartEdit}
-            onEditChange={onEditChange}
-            onCancelEdit={onCancelEdit}
-            onSubmitEdit={onSubmitEdit}
-            onDelete={onDelete}
-            onToggleLike={onToggleLike}
-            onReply={onReply}
-            depth={depth + 1}
-          />
-        ))}
-      </div>
-    )}
-    </>
   );
 }
-
 
 function updateComment(
   items: CommunityComment[],
@@ -1610,12 +1603,12 @@ function updateComment(
 // 뒤로가기. 흰 면 + 테두리 원은 헤더에서 버튼만 도드라져 투박했다 —
 // 테두리를 없애고 은은한 회색 면에 회색 화살표로 낮춘다(누르면 한 톤 진해진다).
 const iconButtonStyle = {
-  width: 40,
-  height: 40,
+  width: 34,
+  height: 34,
   border: "none",
   borderRadius: 999,
-  background: "transparent",
-  color: "var(--c-text)",
+  background: "var(--c-bg-muted-3)",
+  color: "var(--c-text-3c)",
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
@@ -1714,6 +1707,19 @@ function reactionLabel(key: string) {
 }
 
 // 리액션 아이콘 이미지(이모지 대체).
+function ReactionIcon({ name, size = 18 }: { name: string; size?: number }) {
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={`/icons/community/${name}.svg`}
+      alt=""
+      width={size}
+      height={size}
+      style={{ display: "block", flexShrink: 0 }}
+    />
+  );
+}
+
 function pollOptionStyle(mine: boolean) {
   return {
     position: "relative",
@@ -1758,6 +1764,58 @@ function LockGlyph({ size = 16 }: { size?: number }) {
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path d="M7.5 10.5V8a4.5 4.5 0 019 0v2.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
       <rect x="4.5" y="10" width="15" height="10.5" rx="3" fill="currentColor" />
+    </svg>
+  );
+}
+
+// 댓글·답글 칸 옆 '비밀' 토글 — 켜면 파란 테두리.
+function SecretToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      aria-label={on ? "비밀 댓글 끄기" : "비밀 댓글로 쓰기"}
+      onClick={onToggle}
+      style={{
+        flexShrink: 0,
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 5,
+        height: 44,
+        padding: "0 14px",
+        borderRadius: 10,
+        border: `1px solid ${on ? "var(--c-brand)" : "var(--c-border)"}`,
+        background: on ? "var(--c-brand-soft-4)" : "var(--c-bg)",
+        color: on ? "var(--c-brand)" : "var(--c-text-4)",
+        fontSize: 13,
+        fontWeight: 600,
+        fontFamily: "inherit",
+        cursor: "pointer",
+      }}
+    >
+      <LockGlyph size={15} />
+      비밀
+    </button>
+  );
+}
+
+function RepostGlyph() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M17 2l3 3-3 3" />
+      <path d="M4 11V9a4 4 0 014-4h12" />
+      <path d="M7 22l-3-3 3-3" />
+      <path d="M20 13v2a4 4 0 01-4 4H4" />
+    </svg>
+  );
+}
+
+function ShareGlyph() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3v12" />
+      <path d="M7 8l5-5 5 5" />
+      <path d="M5 13v5a2 2 0 002 2h10a2 2 0 002-2v-5" />
     </svg>
   );
 }

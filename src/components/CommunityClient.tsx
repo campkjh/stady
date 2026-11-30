@@ -1,6 +1,6 @@
 "use client";
 
-import { type CSSProperties, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import CommunityPostDetailClient from "@/components/CommunityPostDetailClient";
 import CommunityComposeModal from "@/components/CommunityComposeModal";
@@ -9,17 +9,11 @@ import IntroBanner from "@/components/IntroBanner";
 import BlindNoiseCover from "@/components/BlindNoiseCover";
 import { clientCache } from "@/lib/clientCache";
 import KingBadges from "@/components/KingBadges";
-import ReportBlockMenu from "@/components/ReportBlockMenu";
-import { TossHeartIcon, TossCommentIcon, TossRepostIcon, TossShareIcon, formatCount } from "@/components/community/TossIcons";
-import { boardTone, boardShortName } from "@/lib/boardTone";
-import EmojiBar from "@/components/community/EmojiBar";
-import { CommunityTour } from "@/components/tours";
-import { renderWithMention } from "@/components/community/mention";
-import { ReplyArrowIcon, SortArrowsIcon, SendUpIcon } from "@/components/community/TossIcons";
-import { useBodyScrollLock } from "@/lib/useBodyScrollLock";
-import { useModalExit } from "@/lib/useModalExit";
 import PullToRefresh from "@/components/PullToRefresh";
 import { useKeyboardInset } from "@/lib/useKeyboardInset";
+import ReportBlockMenu from "@/components/ReportBlockMenu";
+import { CommunityTour } from "@/components/tours";
+import { renderWithMention } from "@/components/community/mention";
 import { formatRelativeTime, formatExactTime } from "@/lib/relativeTime";
 
 // 게시글 목록 캐시 키(필터 조합별).
@@ -149,36 +143,11 @@ export default function CommunityClient() {
   const topbarRef = useRef<HTMLElement | null>(null);
   // 캐시된 값으로 초기화 → 탭 재진입 시 즉시 표시(로딩/깜빡임 없음).
   const [groups, setGroups] = useState<CategoryGroup[]>(() => clientCache.get<CategoryGroup[]>("community-groups") ?? []);
-  // 카테고리를 아직 못 받은 동안(앱 첫 진입)엔 빈 자리 대신 자리표시 탭을 그려 '뚝' 생기지 않게 하고,
-  // 받은 뒤 새로 생기는 탭은 살며시 나타나게 한다. 직전에 본 목록은 localStorage 에 남겨 다음 진입엔 즉시 그린다.
-  const [groupsReady, setGroupsReady] = useState(() => clientCache.has("community-groups"));
-  const [groupsFade, setGroupsFade] = useState(false);
   const [posts, setPosts] = useState<CommunityPost[]>(() => clientCache.get<CommunityPost[]>(postsKey("", "")) ?? []);
   const [weeklyPosts, setWeeklyPosts] = useState<CommunityPost[]>(() => clientCache.get<CommunityPost[]>("community-weekly") ?? []);
   const [selectedGroupId, setSelectedGroupId] = useState("");
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  // 검색창이 '열리는 중/닫히는 중'에도 화면에 남아 있어야 전환이 보인다: mounted = DOM 에 있음, searchOn = 펼친 상태.
-  const [searchMounted, setSearchMounted] = useState(false);
-  const [searchOn, setSearchOn] = useState(false);
-  const searchCloseTimer = useRef<number | null>(null);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
-  function openSearch() {
-    if (searchCloseTimer.current) window.clearTimeout(searchCloseTimer.current);
-    setSearchOpen(true);
-    setSearchMounted(true);
-    // 접힌 모양으로 한 프레임 그린 뒤 펼친 모양으로 바꿔야 CSS 전환이 돈다
-    requestAnimationFrame(() => requestAnimationFrame(() => setSearchOn(true)));
-  }
-  function closeSearch() {
-    setSearchOn(false);
-    searchInputRef.current?.blur();
-    searchCloseTimer.current = window.setTimeout(() => {
-      setSearchMounted(false);
-      setSearchOpen(false);
-      setQuery("");
-    }, 520);
-  }
   const [message, setMessage] = useState("");
   // 주간 인기글 옆 '내 글 / 내 댓글' 필터. 전체 탭·검색 없음일 때만 보인다.
   // 글 상세로 갔다가 돌아와도 필터가 유지되도록 sessionStorage 에 두고 복원한다(스크롤 복원과 같은 방식).
@@ -198,14 +167,25 @@ export default function CommunityClient() {
   // 캐시가 있으면 로딩 표시 안 함(데이터 변동 시에만 갱신).
   const [loading, setLoading] = useState(() => !clientCache.has(postsKey("", "")));
   const [topbarHeight, setTopbarHeight] = useState(0);
+  const weeklyTrackRef = useRef<HTMLDivElement | null>(null);
+  const [weeklyActiveIndex, setWeeklyActiveIndex] = useState(0);
+  const [weeklyAtEnd, setWeeklyAtEnd] = useState(false);
   const scrollRestoredRef = useRef(false);
   const restoreTimerRef = useRef<number | null>(null);
-  // 스크롤을 내리면 헤더 뒤로 배경색 그라데이션이 스르륵 나온다(카테고리 탭은 항상 아이콘 옆 글자 한 줄).
-  const [headerScrolled, setHeaderScrolled] = useState(false);
   // 목록은 처음 20개만 그리고, 아래로 내리면 20개씩 더 그린다(500개를 한꺼번에 그리면 진입이 느려진다).
   const [renderCount, setRenderCount] = useState(20);
   const renderMoreRef = useRef<HTMLDivElement | null>(null);
   const filterMountedRef = useRef(false);
+  // 리포스트 등 짧은 안내 토스트.
+  const [linkToast, setLinkToast] = useState("");
+  const linkToastTimer = useRef<number | null>(null);
+  function showLinkToast(text: string) {
+    setLinkToast(text);
+    if (linkToastTimer.current) window.clearTimeout(linkToastTimer.current);
+    linkToastTimer.current = window.setTimeout(() => setLinkToast(""), 1800);
+  }
+  // 아래로 스크롤하면 카테고리 탭을 한 줄(아이콘+라벨)로 접어 헤더를 낮춘다.
+  const [compactHeader, setCompactHeader] = useState(false);
   // 블라인드 노이즈를 탭해서 공개한 글 id 모음(피드에서 바로 걷기).
   const [revealedBlind, setRevealedBlind] = useState<Set<string>>(() => new Set());
   // 지금 투표 요청 중인 글 id(중복 클릭 방지).
@@ -219,52 +199,6 @@ export default function CommunityClient() {
   // 다른 화면(문제 오류 건의 등)에서 ?compose=1&text=...&group=... 로 들어오면
   // 글쓰기 화면을 미리 채워서 연다.
   const [composePreset, setComposePreset] = useState<{ text: string; group: string } | null>(null);
-
-  // 링크 복사·공유(토스 피드의 리포스트·공유 아이콘 자리). 복사하면 아래에 잠깐 토스트를 띄운다.
-  const [linkToast, setLinkToast] = useState("");
-  const linkToastTimer = useRef<number | null>(null);
-  function showLinkToast(text: string) {
-    setLinkToast(text);
-    if (linkToastTimer.current) window.clearTimeout(linkToastTimer.current);
-    linkToastTimer.current = window.setTimeout(() => setLinkToast(""), 1800);
-  }
-  async function copyText(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      try {
-        const ta = document.createElement("textarea");
-        ta.value = text;
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        const ok = document.execCommand("copy");
-        document.body.removeChild(ta);
-        return ok;
-      } catch {
-        return false;
-      }
-    }
-  }
-  async function copyPostLink(post: CommunityPost) {
-    const ok = await copyText(`${window.location.origin}/community/${post.id}`);
-    showLinkToast(ok ? "링크를 복사했어요" : "링크를 복사하지 못했어요");
-  }
-  async function sharePost(post: CommunityPost) {
-    const url = `${window.location.origin}/community/${post.id}`;
-    if (typeof navigator.share === "function") {
-      try {
-        await navigator.share({ title: post.title, text: post.title, url });
-        return;
-      } catch (e) {
-        if ((e as { name?: string })?.name === "AbortError") return;
-      }
-    }
-    const ok = await copyText(url);
-    showLinkToast(ok ? "링크를 복사했어요" : "공유하지 못했어요");
-  }
 
   // 리포스트 토글(낙관적 → 서버 확정). 내 프로필 활동에 원글이 올라간다.
   async function toggleRepost(post: CommunityPost) {
@@ -408,20 +342,6 @@ export default function CommunityClient() {
     }
   }
 
-  // 하이드레이션 직후 첫 페인트 전에 저장해 둔 카테고리를 채운다(서버 HTML 과 달라지지 않게 effect 로).
-  useLayoutEffect(() => {
-    if (clientCache.has("community-groups")) return;
-    try {
-      const raw = window.localStorage.getItem("stady:community-groups");
-      const saved = raw ? (JSON.parse(raw) as CategoryGroup[]) : null;
-      if (Array.isArray(saved) && saved.length > 0) {
-        clientCache.set("community-groups", saved);
-        setGroups(saved);
-        setGroupsReady(true);
-      }
-    } catch {}
-  }, []);
-
   useEffect(() => {
     loadGroups();
     loadWeeklyPopular();
@@ -463,12 +383,49 @@ export default function CommunityClient() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // 접혔을 때 항목 너비(아이콘 30 + 여백 + 라벨). 라벨 길이가 제각각이라 실제로 재서 넣는다.
   useEffect(() => {
-    const onScroll = () => {
-      const next = window.scrollY > 6;
-      setHeaderScrolled((cur) => (cur === next ? cur : next));
+    const bar = topbarRef.current;
+    if (!bar) return;
+    // 라벨 폭은 화면 밖 프로브로 잰다. 레일이 숨겨진 상태(넓은 화면·회전 직후 등)에서
+    // scrollWidth 를 재면 0 이 되어 --cw 가 50px 로 굳고, 라벨이 옆 항목 위로 넘쳐
+    // "전체 [아이콘] 자유 [아이콘]…" 처럼 겹쳐 보였다. 프로브는 표시 여부와 무관하다.
+    const measure = () => {
+      const probe = document.createElement("span");
+      probe.style.cssText = "position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap;font-size:12.5px;pointer-events:none;";
+      document.body.appendChild(probe);
+      bar.querySelectorAll<HTMLElement>(".tabrail-item").forEach((item) => {
+        const label = item.querySelector<HTMLElement>(".tabrail-label");
+        if (!label) return;
+        const cs = getComputedStyle(label);
+        probe.style.fontFamily = cs.fontFamily;
+        probe.style.fontWeight = cs.fontWeight;
+        probe.style.letterSpacing = cs.letterSpacing;
+        probe.textContent = label.textContent || "";
+        // 라벨 레이아웃 폰트는 12.5px 고정(축소는 transform: scale 로만) → 잰 폭이 곧 접힘 폭.
+        const w = Math.ceil(probe.getBoundingClientRect().width) || Math.ceil(label.scrollWidth);
+        if (w > 0) item.style.setProperty("--cw", `${38 + w + 12}px`);
+      });
+      probe.remove();
     };
-    onScroll();
+    measure();
+    // 웹폰트가 늦게 오면 폭이 달라진다 → 로드 후 한 번 더. 회전·창 크기 변경 후에도 다시 잰다.
+    try { document.fonts?.ready.then(measure).catch(() => {}); } catch { /* ignore */ }
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [groups]);
+
+  useEffect(() => {
+    let lastY = window.scrollY;
+    const onScroll = () => {
+      const y = window.scrollY;
+      const dy = y - lastY;
+      // 손떨림 정도(6px 미만)는 방향으로 치지 않는다.
+      if (Math.abs(dy) < 6) return;
+      lastY = y;
+      // 최상단 근처에서는 항상 펼쳐둔다.
+      setCompactHeader(y > 60 && dy > 0);
+    };
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
@@ -549,15 +506,7 @@ export default function CommunityClient() {
         if (b.name === "자유") return 1;
         return 0;
       });
-      if (clientCache.set("community-groups", ordered)) {
-        // 저장해 둔 목록과 같으면(이미 그려져 있음) 다시 그리지 않는다.
-        setGroups((prev) => {
-          if (prev.length === 0) setGroupsFade(true);
-          return ordered;
-        });
-      }
-      setGroupsReady(true);
-      try { window.localStorage.setItem("stady:community-groups", JSON.stringify(ordered)); } catch {}
+      if (clientCache.set("community-groups", ordered)) setGroups(ordered);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "카테고리를 불러오지 못했습니다.");
     }
@@ -688,6 +637,71 @@ export default function CommunityClient() {
     router.push(`/community/${postId}`);
   }
 
+  // 주간 인기글 슬라이드에서 현재 보이는(가장 왼쪽에 스냅된) 카드 인덱스를 추적해
+  // 하단 인디케이터에 반영한다.
+  function handleWeeklyScroll() {
+    const track = weeklyTrackRef.current;
+    if (!track) return;
+    const cards = Array.from(track.children) as HTMLElement[];
+    if (cards.length === 0) return;
+    const trackLeft = track.getBoundingClientRect().left;
+    let nearest = 0;
+    let min = Infinity;
+    cards.forEach((card, i) => {
+      const d = Math.abs(card.getBoundingClientRect().left - trackLeft);
+      if (d < min) { min = d; nearest = i; }
+    });
+    setWeeklyActiveIndex(nearest);
+    setWeeklyAtEnd(track.scrollLeft >= track.scrollWidth - track.clientWidth - 4);
+  }
+
+  // 주간 인기글 2.4초마다 자동 전환(자동 스와이프). 끝에 닿으면 방향을 뒤집어(핑퐁) 순환.
+  useEffect(() => {
+    if (weeklyPosts.length <= 1) return;
+    // 방향 전환 기준은 카드 '인덱스'가 아니라 실제 스크롤 경계(maxScroll·0)다.
+    // 태블릿처럼 뷰포트가 넓으면 마지막 카드들이 왼쪽 끝에 못 붙어(뒤에 콘텐츠가 없음)
+    // 스크롤은 maxScroll 에서 포화되는데, 왼쪽 최근접 카드 인덱스는 중간에서 멈춘다.
+    // 인덱스로만 뒤집으면 그 지점에서 매 틱 제자리 클램프 → '중간에서 멈춤'(태블릿 리포트 2026-08-27).
+    const EPS = 4;
+    let dir: 1 | -1 = 1;
+    const stepTo = (track: HTMLDivElement, cards: HTMLElement[], cur: number, d: 1 | -1) => {
+      const trackLeft = track.getBoundingClientRect().left;
+      const maxScroll = track.scrollWidth - track.clientWidth;
+      const idx = Math.max(0, Math.min(cards.length - 1, cur + d));
+      const target = Math.max(
+        0,
+        Math.min(maxScroll, track.scrollLeft + (cards[idx].getBoundingClientRect().left - trackLeft))
+      );
+      return target;
+    };
+    const id = window.setInterval(() => {
+      const track = weeklyTrackRef.current;
+      if (!track) return;
+      const cards = Array.from(track.children) as HTMLElement[];
+      if (cards.length <= 1) return;
+      const trackLeft = track.getBoundingClientRect().left;
+      const maxScroll = track.scrollWidth - track.clientWidth;
+      // 이미 경계에 닿아 있으면 먼저 방향을 뒤집는다.
+      if (dir === 1 && track.scrollLeft >= maxScroll - EPS) dir = -1;
+      else if (dir === -1 && track.scrollLeft <= EPS) dir = 1;
+      let cur = 0;
+      let min = Infinity;
+      cards.forEach((card, i) => {
+        const d = Math.abs(card.getBoundingClientRect().left - trackLeft);
+        if (d < min) { min = d; cur = i; }
+      });
+      let target = stepTo(track, cards, cur, dir);
+      // 클램프로 제자리면(경계에서 더 못 감) 방향을 뒤집어 반대편 카드로 간다 — 멈춤 방지.
+      if (Math.abs(target - track.scrollLeft) < EPS) {
+        dir = dir === 1 ? -1 : 1;
+        target = stepTo(track, cards, cur, dir);
+        if (Math.abs(target - track.scrollLeft) < EPS) return; // 이동할 곳이 없으면(카드 1~2개) 대기
+      }
+      track.scrollTo({ left: target, behavior: "smooth" });
+    }, 2400);
+    return () => window.clearInterval(id);
+  }, [weeklyPosts.length]);
+
   const selectedGroup = useMemo(
     () => groups.find((group) => group.id === selectedGroupId),
     [groups, selectedGroupId]
@@ -700,9 +714,6 @@ export default function CommunityClient() {
   );
   return (
     <main className="community-page" style={{ "--community-header-height": `${topbarHeight}px` } as CSSProperties}>
-      {/* 스타일은 맨 앞에 둔다 — 끝에 있으면 스트리밍 HTML 이 중간에 끊겨 그려질 때 CSS 없는 헤더가 먼저 보였다가
-          (제목 영역이 탭을 오른쪽으로 밀어 둠) 스타일이 도착하는 순간 탭이 왼쪽으로 '뚝' 튀었다. */}
-      <CommunityStyles />
       {/* 커뮤니티 진입 시 하단에서 올라오는 친구초대 시트(일주일 동안 안보기 지원) */}
       {/* 첫 진입 배너(X = 3일 동안 안 보기) — 초대 시트보다 위에 뜬다 */}
       <IntroBanner
@@ -711,7 +722,7 @@ export default function CommunityClient() {
         storageKey="community_intro_answerking_hidden_until"
       />
       <PrimeReferralSheet />
-      <header ref={topbarRef} className={`community-topbar${headerScrolled ? " is-scrolled" : ""}${searchOn ? " is-searching" : ""}`}>
+      <header ref={topbarRef} className={`community-topbar${compactHeader ? " is-compact" : ""}`}>
         <div className="community-topbar-inner">
           <div className="community-title-wrap">
             <h1 className="community-title">커뮤니티</h1>
@@ -722,8 +733,6 @@ export default function CommunityClient() {
               groups={groups}
               selectedGroupId={selectedGroupId}
               onSelect={(id) => setSelectedGroupId(id)}
-              pending={!groupsReady && groups.length === 0}
-              fadeIn={groupsFade}
             />
           </div>
           {/* 넓은 화면: 아이콘 버튼 대신 헤더에 검색창을 그대로 편다. */}
@@ -749,7 +758,10 @@ export default function CommunityClient() {
           <button
             type="button"
             className="community-icon-button"
-            onClick={() => (searchOpen ? closeSearch() : openSearch())}
+            onClick={() => {
+              if (searchOpen) setQuery("");
+              setSearchOpen((current) => !current);
+            }}
             aria-label="커뮤니티 검색"
             title="검색"
             style={iconButtonStyle}
@@ -759,37 +771,17 @@ export default function CommunityClient() {
               <path d="M16 16L21 21" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
             </svg>
           </button>
-          {/* 검색 버튼 자리에서 헤더 전체로 쭉 펼쳐지는 입력창(회색 알약). 탭은 옆으로 비켜 사라진다. */}
-          {searchMounted && (
-            <div className={`csb${searchOn ? " is-open" : ""}`} role="search">
-              <div className="csb-pill">
-                <svg className="csb-ico" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <circle cx="11" cy="11" r="6.5" stroke="currentColor" strokeWidth="2" />
-                  <path d="M16 16L21 21" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                </svg>
-                <input
-                  ref={searchInputRef}
-                  className="csb-input"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  onKeyDown={(event) => { if (event.key === "Escape") closeSearch(); }}
-                  placeholder={selectedGroup ? `${selectedGroup.name}에서 검색` : "커뮤니티 검색"}
-                  enterKeyHint="search"
-                  aria-label="커뮤니티 검색"
-                  autoFocus
-                />
-                {query && (
-                  <button type="button" className="csb-clear" onClick={() => { setQuery(""); searchInputRef.current?.focus(); }} aria-label="검색어 지우기">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" aria-hidden="true">
-                      <path d="M18 6 6 18M6 6l12 12" />
-                    </svg>
-                  </button>
-                )}
-                <button type="button" className="csb-cancel" onClick={closeSearch}>취소</button>
-              </div>
-            </div>
-          )}
         </div>
+        {searchOpen && (
+          <input
+            className="community-search-input"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={selectedGroup ? `${selectedGroup.name}에서 검색` : "커뮤니티 검색"}
+            autoFocus
+            style={searchStyle}
+          />
+        )}
       </header>
 
       <div className="community-layout">
@@ -800,8 +792,6 @@ export default function CommunityClient() {
               selectedGroupId={selectedGroupId}
               onSelect={(id) => setSelectedGroupId(id)}
               stacked
-              pending={!groupsReady && groups.length === 0}
-              fadeIn={groupsFade}
             />
           </div>
         </aside>
@@ -839,7 +829,48 @@ export default function CommunityClient() {
               </h2>
               {!mineFilter && (
               <>
-              <WeeklyCards posts={weeklyPosts} onOpen={openPost} />
+              <div className="weekly-popular-viewport">
+                <div className="weekly-popular-track" ref={weeklyTrackRef} onScroll={handleWeeklyScroll}>
+                {weeklyPosts.map((post, index) => (
+                  <button
+                    key={post.id}
+                    type="button"
+                    className="weekly-popular-card"
+                    onClick={() => openPost(post.id)}
+                    // 비활성 카드는 '축소'가 아니라 '흐리게'로 구분한다. scale 은 슬라이드 중
+                    // 카드가 중심으로 줄며 빠져나가 좌측이 잘려 보였다(크기 변화=지오메트리 변형).
+                    style={{ opacity: index === weeklyActiveIndex ? 1 : 0.5 }}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      className="weekly-popular-medal"
+                      src={`/icons/community/medal-${Math.min(index + 1, 5)}.svg`}
+                      alt={`${index + 1}위`}
+                      width={44}
+                      height={44}
+                    />
+                    <span className="weekly-popular-top">
+                      <span className="weekly-popular-group">{post.groupName}</span>
+                    </span>
+                    <span className="weekly-popular-card-title">{post.title}</span>
+                    <span className="weekly-popular-card-content">{post.content}</span>
+                    <span className="weekly-popular-card-metrics">
+                      <span><HeartIcon /> {post.likeCount || 0}</span>
+                      <span><CommentIcon /> {post.commentCount || 0}</span>
+                      <span><EyeIcon /> {post.viewCount || 0}</span>
+                    </span>
+                  </button>
+                ))}
+                </div>
+                <div className="weekly-edge weekly-edge-right" aria-hidden="true" style={{ opacity: weeklyAtEnd ? 0 : 1 }} />
+              </div>
+              {weeklyPosts.length > 1 && (
+                <div className="weekly-popular-dots" aria-hidden="true">
+                  {weeklyPosts.map((post, index) => (
+                    <span key={post.id} className={index === weeklyActiveIndex ? "weekly-dot active" : "weekly-dot"} />
+                  ))}
+                </div>
+              )}
               </>
               )}
             </section>
@@ -880,27 +911,23 @@ export default function CommunityClient() {
                   }}
                 >
                   <div className="community-post-head" data-tour={postIndex === 0 ? "com-profile" : undefined}>
-                    <div className="tc-ava-wrap is-link" onClick={(event) => openProfile(event, post.userId)}>
-                      <div className="community-avatar" aria-hidden="true">
-                        {post.authorIsAdmin ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src="/icons/stady-app-icon.svg" alt="" className="community-avatar-img" />
-                        ) : post.avatar ? (
-                          // 카톡 등 프로필 사진. 없으면 닉네임 첫 글자.
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={post.avatar} alt="" className="community-avatar-photo" referrerPolicy="no-referrer" />
-                        ) : (
-                          post.nickname.slice(0, 1)
-                        )}
-                      </div>
-                      {post.groupName && <span className="tc-role" style={{ background: boardTone(post.groupName).bg, color: boardTone(post.groupName).color }}>{boardShortName(post.groupName)}</span>}
+                    <div className="community-avatar is-link" aria-hidden="true" onClick={(event) => openProfile(event, post.userId)}>
+                      {post.authorIsAdmin ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src="/icons/stady-app-icon.svg" alt="" className="community-avatar-img" />
+                      ) : post.avatar ? (
+                        // 카톡 등 프로필 사진. 없으면 닉네임 첫 글자.
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={post.avatar} alt="" className="community-avatar-photo" referrerPolicy="no-referrer" />
+                      ) : (
+                        post.nickname.slice(0, 1)
+                      )}
                     </div>
-                    <div className="tc-who is-link" onClick={(event) => openProfile(event, post.userId)}>
-                      <p className="community-post-author" data-tour={postIndex === 0 ? "com-tier" : undefined}><span className="tc-name" style={{ backgroundImage: boardTone(post.groupName).ink }}>{post.nickname}</span><TierBadge tier={post.authorTier} /><KingBadges answer={post.authorIsAnswerKing} pick={post.authorIsPickKing} /></p>
-                      <p className="community-post-date" title={formatExactTime(post.createdAt)}>
-                        {formatRelativeTime(post.createdAt)}
-                      </p>
+                    <div className="community-post-who is-link" onClick={(event) => openProfile(event, post.userId)}>
+                      <p className="community-post-author" data-tour={postIndex === 0 ? "com-tier" : undefined}>{post.nickname}<TierBadge tier={post.authorTier} /><KingBadges answer={post.authorIsAnswerKing} pick={post.authorIsPickKing} /></p>
+                      <p className="community-post-date" title={formatExactTime(post.createdAt)}>{formatRelativeTime(post.createdAt)}</p>
                     </div>
+                    <span className="community-group-badge">{post.groupName}</span>
                   </div>
                   <h2 className="community-post-title">
                     {post.type === "poll" && (
@@ -1033,62 +1060,37 @@ export default function CommunityClient() {
                       type="button"
                       className={`community-metric-btn${post.myReaction ? " is-liked" : ""}`}
                       aria-pressed={!!post.myReaction}
-                      aria-label="좋아요"
                       disabled={likingPostId === post.id}
                       onClick={(event) => {
                         event.stopPropagation();
                         toggleLike(post);
                       }}
                     >
-                      <TossHeartIcon filled={!!post.myReaction} />
-                      <span>{formatCount(post.likeCount || 0)}</span>
+                      <HeartIcon /> 좋아요 {post.likeCount || 0}
                     </button>
                     <button
                       type="button"
                       className="community-metric-btn"
-                      aria-label="댓글"
                       onClick={(event) => {
                         event.stopPropagation();
                         setCommentModalPost(post);
                       }}
                     >
-                      <TossCommentIcon />
-                      <span>{formatCount(post.commentCount || 0)}</span>
+                      <CommentIcon /> 댓글 {post.commentCount || 0}
                     </button>
                     <button
                       type="button"
                       className={`community-metric-btn${post.myReposted ? " is-reposted" : ""}`}
-                      aria-label="리포스트"
                       aria-pressed={!!post.myReposted}
                       onClick={(event) => {
                         event.stopPropagation();
                         toggleRepost(post);
                       }}
                     >
-                      <TossRepostIcon />
-                      {(post.repostCount || 0) > 0 && <span>{formatCount(post.repostCount || 0)}</span>}
+                      <RepostIcon /> 리포스트 {post.repostCount || 0}
                     </button>
-                    <button
-                      type="button"
-                      className="community-metric-btn"
-                      aria-label="공유"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        sharePost(post);
-                      }}
-                    >
-                      <TossShareIcon />
-                    </button>
-                    <span className="tc-more" onClick={(event) => event.stopPropagation()}>
-                      <ReportBlockMenu
-                        targetType="post"
-                        postId={post.id}
-                        targetUserId={post.userId}
-                        targetNickname={post.nickname}
-                        currentUserId={meId}
-                        onBlocked={() => setPosts((prev) => prev.filter((p) => p.userId !== post.userId))}
-                        variant="dots"
-                      />
+                    <span>
+                      <EyeIcon /> 조회 {post.viewCount || 0}
                     </span>
                   </div>
                 </article>
@@ -1112,6 +1114,7 @@ export default function CommunityClient() {
           게시글 +
         </button>
       </div>
+      <CommunityStyles />
       <CommunityTour />
       {/* 당겨서 새로고침 — 이모지가 통통 튀며 바뀐다(스피너 대신) */}
       <PullToRefresh
@@ -1172,231 +1175,6 @@ export default function CommunityClient() {
   );
 }
 
-// 주간 인기글 가로 카드 줄. 목록 전체가 아니라 이 컴포넌트만 다시 그려지도록 분리했다
-// (카드가 바뀔 때마다 페이지 전체가 다시 그려지면 전환이 '딱딱' 끊긴다).
-const WeeklyCards = memo(function WeeklyCards({ posts, onOpen }: { posts: CommunityPost[]; onOpen: (id: string) => void }) {
-  const trackRef = useRef<HTMLDivElement | null>(null);
-  const [active, setActive] = useState(0);
-  const animRef = useRef<number | null>(null);
-  const snapTimerRef = useRef<number | null>(null);
-  const animatingRef = useRef(false);
-  const visibleRef = useRef(true);
-  const touchedAtRef = useRef(0);
-  const scrollRafRef = useRef<number | null>(null);
-  // 카드 위치·여백을 미리 재서 두고 쓴다 — 스크롤 중 매 프레임 레이아웃/스타일을 읽으면 저사양 폰에서 끊긴다.
-  const metricsRef = useRef<{ lefts: number[]; pad: number; max: number }>({ lefts: [], pad: 0, max: 0 });
-  const onOpenRef = useRef(onOpen);
-  onOpenRef.current = onOpen;
-
-  const measure = useCallback(() => {
-    const track = trackRef.current;
-    if (!track) return;
-    const pad = parseFloat(getComputedStyle(track).paddingLeft) || 0;
-    metricsRef.current = {
-      lefts: Array.from(track.children).map((c) => (c as HTMLElement).offsetLeft),
-      pad,
-      max: Math.max(0, track.scrollWidth - track.clientWidth),
-    };
-  }, []);
-
-  const nearestIndex = (scrollLeft: number) => {
-    const { lefts, pad } = metricsRef.current;
-    const x = scrollLeft + pad;
-    let best = 0;
-    let min = Infinity;
-    for (let i = 0; i < lefts.length; i++) {
-      const d = Math.abs(lefts[i] - x);
-      if (d < min) { min = d; best = i; }
-    }
-    return best;
-  };
-
-  // 손으로 넘길 때 현재 카드 표시 갱신 — 프레임당 한 번, DOM 은 scrollLeft 하나만 읽는다. 자동 전환 중엔 목표 카드를 미리 켜 두므로 건너뛴다.
-  function handleScroll() {
-    if (animatingRef.current || scrollRafRef.current !== null) return;
-    scrollRafRef.current = requestAnimationFrame(() => {
-      scrollRafRef.current = null;
-      const track = trackRef.current;
-      if (!track) return;
-      const next = nearestIndex(track.scrollLeft);
-      setActive((cur) => (cur === next ? cur : next));
-    });
-  }
-
-  function finishAnim() {
-    animatingRef.current = false;
-    if (animRef.current !== null) {
-      cancelAnimationFrame(animRef.current);
-      animRef.current = null;
-    }
-    if (snapTimerRef.current !== null) {
-      window.clearTimeout(snapTimerRef.current);
-      snapTimerRef.current = null;
-    }
-    if (trackRef.current) trackRef.current.style.scrollSnapType = "";
-  }
-
-  // 자동 전환. 브라우저 기본 smooth 스크롤을 쓴다(합성 스레드에서 돌아 자바스크립트가 바빠도 끊기지 않는다).
-  // 도는 동안만 scroll-snap 을 꺼서 스냅이 끼어들지 않게 하고, 끝나면 되돌린다(이미 스냅 위치라 튀지 않는다).
-  // smooth 를 못 쓰는 구형 WebView 는 이징 스크롤로 대신한다.
-  function animateTo(track: HTMLElement, target: number) {
-    finishAnim();
-    const from = track.scrollLeft;
-    const dist = target - from;
-    if (Math.abs(dist) < 1) return;
-    animatingRef.current = true;
-    setActive(nearestIndex(target)); // 목표 카드를 먼저 밝힌다(불투명도 전환은 합성만 한다)
-    track.style.scrollSnapType = "none";
-    const nativeSmooth = typeof document !== "undefined" && "scrollBehavior" in document.documentElement.style;
-    if (nativeSmooth) {
-      track.scrollTo({ left: target, behavior: "smooth" });
-      snapTimerRef.current = window.setTimeout(() => {
-        snapTimerRef.current = null;
-        finishAnim();
-        // 실제 스크롤 위치에 맞춰 현재 카드를 다시 맞춘다(스크롤이 막힌 환경에서도 어긋나지 않게)
-        if (trackRef.current) {
-          const next = nearestIndex(trackRef.current.scrollLeft);
-          setActive((cur) => (cur === next ? cur : next));
-        }
-      }, 1000);
-      return;
-    }
-    const DURATION = 1100;
-    const t0 = performance.now();
-    const ease = (t: number) => (t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2);
-    const tick = (now: number) => {
-      const t = Math.min(1, (now - t0) / DURATION);
-      track.scrollLeft = from + dist * ease(t);
-      if (t < 1) animRef.current = requestAnimationFrame(tick);
-      else finishAnim();
-    };
-    animRef.current = requestAnimationFrame(tick);
-  }
-
-  function onTouch() {
-    touchedAtRef.current = Date.now();
-    // 자동 전환 중에 손이 닿으면 즉시 멈춘다(smooth 스크롤도 제자리에서 끊는다)
-    if (animatingRef.current && trackRef.current) {
-      trackRef.current.scrollTo({ left: trackRef.current.scrollLeft, behavior: "instant" as ScrollBehavior });
-    }
-    finishAnim();
-  }
-
-  // 위치 미리 재기(마운트·크기 변화·카드 수 변화)
-  useEffect(() => {
-    measure();
-    const track = trackRef.current;
-    if (!track || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => measure());
-    ro.observe(track);
-    return () => ro.disconnect();
-  }, [posts.length, measure]);
-
-  // 화면 밖이면 자동 전환을 쉰다(안 보이는 곳에서 스크롤 일을 하지 않는다)
-  useEffect(() => {
-    const track = trackRef.current;
-    if (!track || typeof IntersectionObserver === "undefined") return;
-    const io = new IntersectionObserver(([entry]) => { visibleRef.current = entry.isIntersecting; });
-    io.observe(track);
-    return () => io.disconnect();
-  }, []);
-
-  // 3.2초마다 자동 전환. 끝에 닿으면 방향을 뒤집어(핑퐁) 순환.
-  // 방향 전환 기준은 카드 '인덱스'가 아니라 실제 스크롤 경계(maxScroll·0)다(태블릿에서 마지막 카드가 왼쪽 끝에 못 붙는 문제).
-  useEffect(() => {
-    if (posts.length <= 1) return;
-    const EPS = 4;
-    let dir: 1 | -1 = 1;
-    const targetFor = (cur: number, d: 1 | -1) => {
-      const { lefts, pad, max } = metricsRef.current;
-      const idx = Math.max(0, Math.min(lefts.length - 1, cur + d));
-      return Math.max(0, Math.min(max, lefts[idx] - pad));
-    };
-    const id = window.setInterval(() => {
-      const track = trackRef.current;
-      if (!track) return;
-      if (document.hidden || !visibleRef.current) return;
-      if (animatingRef.current) return;
-      if (Date.now() - touchedAtRef.current < 4500) return;
-      const { lefts, max } = metricsRef.current;
-      if (lefts.length <= 1) return;
-      const left = track.scrollLeft;
-      if (dir === 1 && left >= max - EPS) dir = -1;
-      else if (dir === -1 && left <= EPS) dir = 1;
-      const cur = nearestIndex(left);
-      let target = targetFor(cur, dir);
-      // 클램프로 제자리면(경계에서 더 못 감) 방향을 뒤집어 반대편 카드로 간다 — 멈춤 방지.
-      if (Math.abs(target - left) < EPS) {
-        dir = dir === 1 ? -1 : 1;
-        target = targetFor(cur, dir);
-        if (Math.abs(target - left) < EPS) return;
-      }
-      animateTo(track, target);
-    }, 3200);
-    return () => {
-      window.clearInterval(id);
-      finishAnim();
-      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [posts.length]);
-
-  return (
-    <>
-      <div className="weekly-popular-viewport">
-        <div
-          className="weekly-popular-track"
-          ref={trackRef}
-          onScroll={handleScroll}
-          onPointerDown={onTouch}
-          onTouchStart={onTouch}
-          onWheel={onTouch}
-        >
-          {posts.map((post, index) => (
-            <button
-              key={post.id}
-              type="button"
-              className="weekly-popular-card"
-              onClick={() => onOpenRef.current(post.id)}
-              // 비활성 카드는 '축소'가 아니라 '흐리게'로 구분한다(scale 은 슬라이드 중 좌측이 잘려 보였다).
-              style={{ opacity: index === active ? 1 : 0.55 }}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                className="weekly-popular-medal"
-                src={`/icons/community/medal-${Math.min(index + 1, 5)}.svg`}
-                alt={`${index + 1}위`}
-                width={44}
-                height={44}
-              />
-              <span className="weekly-popular-top">
-                <span className="weekly-popular-group">{post.groupName}</span>
-              </span>
-              <span className="weekly-popular-card-title">{post.title}</span>
-              <span className="weekly-popular-card-content">{post.content}</span>
-              <span className="weekly-popular-card-metrics">
-                <span><HeartIcon /> {post.likeCount || 0}</span>
-                <span><CommentIcon /> {post.commentCount || 0}</span>
-                <span><EyeIcon /> {post.viewCount || 0}</span>
-              </span>
-            </button>
-          ))}
-        </div>
-        {/* 양끝이 스르륵 사라지는 가장자리 — 스크롤 영역에 마스크를 씌우면 매 프레임 다시 칠해져 끊기므로 위에 얹는 가벼운 오버레이로 */}
-        <div className="weekly-fade weekly-fade-l" aria-hidden="true" />
-        <div className="weekly-fade weekly-fade-r" aria-hidden="true" />
-      </div>
-      {posts.length > 1 && (
-        <div className="weekly-popular-dots" aria-hidden="true">
-          {posts.map((post, index) => (
-            <span key={post.id} className={index === active ? "weekly-dot active" : "weekly-dot"} />
-          ))}
-        </div>
-      )}
-    </>
-  );
-});
-
 // 카테고리 이름별 아이콘(public/icons/cg-*.svg). 활성 칩은 배경이 어두워서
 // 흰색(-on) 버전을 쓴다. 표에 없는 새 카테고리는 태그 아이콘으로 대체.
 const GROUP_ICONS: Record<string, string> = {
@@ -1438,17 +1216,11 @@ function CategoryChips({
   selectedGroupId,
   onSelect,
   stacked = false,
-  pending = false,
-  fadeIn = false,
 }: {
   groups: CategoryGroup[];
   selectedGroupId: string;
   onSelect: (id: string) => void;
   stacked?: boolean;
-  /** 카테고리를 아직 못 받음 — 자리표시 탭을 그린다 */
-  pending?: boolean;
-  /** 받은 뒤 새로 생긴 탭을 살며시 나타나게 */
-  fadeIn?: boolean;
 }) {
   const items = [{ id: "", name: "전체", icon: "cg-all" }, ...groups.map((g) => ({ id: g.id, name: g.name, icon: groupIcon(g.name) }))];
   // 가로로 더 볼 게 남았을 때만 우측을 페이드한다(끝까지 밀면 마지막 탭이 흐려지지 않게).
@@ -1474,14 +1246,13 @@ function CategoryChips({
       aria-label="커뮤니티 카테고리"
       data-tour="com-cats"
     >
-      {items.map((it, i) => {
+      {items.map((it) => {
         const on = selectedGroupId === it.id;
         return (
           <button
             key={it.id || "all"}
             type="button"
-            className={`tabrail-item${on ? " is-on" : ""}${fadeIn && i > 0 ? " is-fade" : ""}`}
-            style={fadeIn && i > 0 ? { animationDelay: `${Math.min(i, 8) * 45}ms` } : undefined}
+            className={`tabrail-item${on ? " is-on" : ""}`}
             onClick={() => onSelect(it.id)}
             aria-current={on ? "true" : undefined}
           >
@@ -1493,13 +1264,6 @@ function CategoryChips({
           </button>
         );
       })}
-      {pending &&
-        [0, 1, 2, 3, 4].map((n) => (
-          <span key={`ph${n}`} className="tabrail-item tabrail-ph" aria-hidden="true">
-            <span className="tabrail-ico" />
-            <span className="tabrail-label" />
-          </span>
-        ))}
     </nav>
   );
 }
@@ -1529,6 +1293,17 @@ function CommentIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path d="M12.0001 2C6.42809 2 1.91309 6.131 1.91309 11.126C1.91309 13.528 2.97009 15.737 4.69909 17.37L3.83409 21.405C3.73809 21.789 4.12209 22.077 4.50609 21.981L9.02109 19.868C9.98209 20.156 10.9421 20.252 11.9991 20.252C17.5711 20.252 22.0861 16.121 22.0861 11.126C22.0861 6.131 17.5721 2 12.0001 2Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+function RepostIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M17 2l3 3-3 3" />
+      <path d="M4 11V9a4 4 0 014-4h12" />
+      <path d="M7 22l-3-3 3-3" />
+      <path d="M20 13v2a4 4 0 01-4 4H4" />
     </svg>
   );
 }
@@ -1803,7 +1578,6 @@ function CommentRow({
   c,
   depth = 0,
   meId,
-  activeReplyId,
   onEdit,
   onDelete,
   onToggleLike,
@@ -1813,7 +1587,6 @@ function CommentRow({
   c: FeedComment;
   depth?: number;
   meId: string | null;
-  activeReplyId: string;
   onEdit: (id: string, content: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onToggleLike: (id: string) => void;
@@ -1851,95 +1624,80 @@ function CommentRow({
   }
 
   return (
-    <div className={`ccs-c${depth > 0 ? " is-reply" : ""}${activeReplyId === c.id ? " is-active" : ""}`}>
-      <span className={`ccs-av${depth > 0 ? " is-sm" : ""}`} aria-hidden="true" onClick={goProfile} style={{ cursor: c.userId ? "pointer" : undefined }}>
-        {c.avatar ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={c.avatar} alt="" referrerPolicy="no-referrer" />
-        ) : (
-          c.nickname.slice(0, 1)
-        )}
-      </span>
-      <div className="ccs-c-main">
-        <div className="ccs-item">
-          <span className="ccs-name" onClick={goProfile} style={{ cursor: c.userId ? "pointer" : undefined }}>{c.nickname}</span>
-          <span className="ccs-time" title={formatExactTime(c.createdAt)}>· {formatRelativeTime(c.createdAt)}</span>
-        </div>
-        {editing ? (
-          <div className="ccs-editbox">
-            <textarea
-              className="ccs-edit"
-              value={draft}
-              rows={2}
-              onChange={(e) => setDraft(e.target.value)}
-              onInput={(e) => { const el = e.currentTarget; el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 160) + "px"; }}
-              aria-label="댓글 수정"
-              autoFocus
-            />
-            <div className="ccs-editbtns">
-              <button type="button" className="ccs-action" onClick={() => setEditing(false)} disabled={busy}>취소</button>
-              <button type="button" className="ccs-action is-primary" onClick={saveEdit} disabled={busy || !draft.trim()}>{busy ? "저장 중…" : "저장"}</button>
-            </div>
-          </div>
-        ) : (
-          <p className="ccs-content">{renderWithMention(c.content)}</p>
-        )}
-        {confirmDel && (
-          // 인앱 확인 — 안드로이드 WebView 는 window.confirm 이 동작하지 않는다.
-          <div className="ccs-confirm">
-            <span>댓글을 삭제할까요?</span>
-            <button type="button" className="ccs-action" onClick={() => setConfirmDel(false)} disabled={busy}>취소</button>
-            <button type="button" className="ccs-action is-danger" onClick={doDelete} disabled={busy}>{busy ? "삭제 중…" : "삭제"}</button>
-          </div>
-        )}
-        {!editing && !confirmDel && (
-          <div className="ccs-c-acts">
-            <button type="button" className={`ccs-like${c.likedByMe ? " is-liked" : ""}`} aria-label="공감" aria-pressed={c.likedByMe} onClick={() => onToggleLike(c.id)}>
-              <TossHeartIcon filled={c.likedByMe} />
-              {c.likeCount > 0 && <span>{formatCount(c.likeCount)}</span>}
-            </button>
-            <button type="button" className="ccs-reply" onClick={() => onReply(c)}>
-              <ReplyArrowIcon />
-              답글
-            </button>
-            {mine && (
-              <>
+    <div style={{ paddingLeft: depth ? 14 : 0, marginTop: depth ? 10 : 0 }}>
+      <div style={{ display: "flex", gap: 8 }}>
+        <span className="ccs-av" aria-hidden="true" onClick={goProfile} style={{ cursor: c.userId ? "pointer" : undefined }}>
+          {c.avatar ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={c.avatar} alt="" referrerPolicy="no-referrer" />
+          ) : (
+            c.nickname.slice(0, 1)
+          )}
+        </span>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="ccs-item">
+            <span className="ccs-name" onClick={goProfile} style={{ cursor: c.userId ? "pointer" : undefined }}>{c.nickname}</span>
+            <span className="ccs-time">{formatRelativeTime(c.createdAt)}</span>
+            {mine && !editing && !confirmDel && (
+              <span className="ccs-actions">
                 <button type="button" className="ccs-action" onClick={() => { setDraft(c.content); setEditing(true); }}>수정</button>
-                <button type="button" className="ccs-action is-danger-soft" onClick={() => setConfirmDel(true)}>삭제</button>
-              </>
+                <span className="ccs-action-dot">·</span>
+                <button type="button" className="ccs-action" onClick={() => setConfirmDel(true)}>삭제</button>
+              </span>
             )}
-            <span className="ccs-more">
-              <ReportBlockMenu
-                targetType="comment"
-                commentId={c.id}
-                targetUserId={c.userId}
-                targetNickname={c.nickname}
-                currentUserId={meId}
-                onBlocked={onBlocked}
-                variant="dots"
-              />
-            </span>
           </div>
-        )}
-        {(c.replies || []).length > 0 && (
-          <div className="ccs-replies">
-            {c.replies.map((r) => (
-              <CommentRow
-                key={r.id}
-                c={r}
-                depth={depth + 1}
-                meId={meId}
-                activeReplyId={activeReplyId}
-                onEdit={onEdit}
-                onDelete={onDelete}
-                onToggleLike={onToggleLike}
-                onReply={onReply}
-                onBlocked={onBlocked}
+          {editing ? (
+            <div className="ccs-editbox">
+              <textarea
+                className="ccs-edit"
+                value={draft}
+                rows={2}
+                onChange={(e) => setDraft(e.target.value)}
+                onInput={(e) => { const el = e.currentTarget; el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 160) + "px"; }}
+                aria-label="댓글 수정"
+                autoFocus
               />
-            ))}
-          </div>
-        )}
+              <div className="ccs-editbtns">
+                <button type="button" className="ccs-action" onClick={() => setEditing(false)} disabled={busy}>취소</button>
+                <button type="button" className="ccs-action is-primary" onClick={saveEdit} disabled={busy || !draft.trim()}>{busy ? "저장 중…" : "저장"}</button>
+              </div>
+            </div>
+          ) : (
+            <p className="ccs-content">{renderWithMention(c.content)}</p>
+          )}
+          {!editing && !confirmDel && (
+            <div className="ccs-row-acts">
+              <button type="button" className={`ccs-action${c.likedByMe ? " is-liked" : ""}`} aria-pressed={c.likedByMe} onClick={() => onToggleLike(c.id)}>
+                공감 {c.likeCount || 0}
+              </button>
+              <span className="ccs-action-dot">·</span>
+              <button type="button" className="ccs-action" onClick={() => onReply(c)}>답글</button>
+              <span className="ccs-row-more">
+                <ReportBlockMenu
+                  targetType="comment"
+                  commentId={c.id}
+                  targetUserId={c.userId}
+                  targetNickname={c.nickname}
+                  currentUserId={meId}
+                  onBlocked={onBlocked}
+                  compact
+                />
+              </span>
+            </div>
+          )}
+          {confirmDel && (
+            // 인앱 확인 — 안드로이드 WebView 는 window.confirm 이 동작하지 않는다.
+            <div className="ccs-confirm">
+              <span>댓글을 삭제할까요?</span>
+              <button type="button" className="ccs-action" onClick={() => setConfirmDel(false)} disabled={busy}>취소</button>
+              <button type="button" className="ccs-action is-danger" onClick={doDelete} disabled={busy}>{busy ? "삭제 중…" : "삭제"}</button>
+            </div>
+          )}
+        </div>
       </div>
+      {(c.replies || []).map((r) => (
+        <CommentRow key={r.id} c={r} depth={depth + 1} meId={meId} onEdit={onEdit} onDelete={onDelete} onToggleLike={onToggleLike} onReply={onReply} onBlocked={onBlocked} />
+      ))}
     </div>
   );
 }
@@ -1948,7 +1706,7 @@ function updateFeedComment(list: FeedComment[], id: string, fn: (c: FeedComment)
   return list.map((c) => (c.id === id ? fn(c) : { ...c, replies: updateFeedComment(c.replies || [], id, fn) }));
 }
 
-// 목록에서 상세 진입 없이 여는 댓글 모달(바텀시트) — 글 상세와 같은 토스 톤. 스프링으로 올라오고, 내려가며 닫히고, 아래로 끌어 닫는다.
+// 목록에서 상세 진입 없이 여는 댓글 모달(바텀시트) — 댓글 보기 + 작성.
 function CommentModal({
   post,
   onClose,
@@ -1964,29 +1722,20 @@ function CommentModal({
   const [posting, setPosting] = useState(false);
   const [msg, setMsg] = useState("");
   const [sort, setSort] = useState<CommentSortKey>("popular");
-  const [sortOpen, setSortOpen] = useState(false);
-  const [me, setMe] = useState<{ id: string; nickname: string; avatar: string | null } | null>(null);
-  const meId = me?.id ?? null;
+  const [meId, setMeId] = useState<string | null>(null);
+  // 답글 대상(누르면 입력칸 위에 '○○님에게 답글'이 붙고, 저장할 때 @닉네임을 앞에 붙인다).
   const [replyTo, setReplyTo] = useState<{ id: string; nickname: string } | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   // 안드로이드 WebView 는 키보드가 떠도 fixed 기준 화면을 줄이지 않아 입력창이 키보드 뒤로 숨는다.
   const overlayRef = useRef<HTMLDivElement | null>(null);
-  const sheetRef = useRef<HTMLDivElement | null>(null);
   const keyboardInset = useKeyboardInset(true, overlayRef);
-  // 뒤 화면 스크롤 잠금 + 닫을 때 '뚝' 사라지지 않고 내려가는 연출(공용 모달과 같은 규칙)
-  useBodyScrollLock(true);
-  const { leaving, exit } = useModalExit();
-  const [dragged, setDragged] = useState(false);
-  const close = () => exit(onClose);
 
-  // 내 댓글에만 수정·삭제를 보이고, 입력창 옆에 내 프로필을 보이기 위해 내 정보를 받는다.
+  // 내 댓글에만 수정·삭제를 보이기 위해 내 id 를 받는다.
   useEffect(() => {
     let alive = true;
     fetch("/api/auth/me", { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (alive && d?.user) setMe({ id: d.user.id, nickname: d.user.nickname ?? "나", avatar: d.user.avatar ?? null });
-      })
+      .then((d) => { if (alive) setMeId(d?.user?.id ?? null); })
       .catch(() => {});
     return () => { alive = false; };
   }, []);
@@ -2025,6 +1774,11 @@ function CommentModal({
     }
   }
 
+  function startReply(c: FeedComment) {
+    setReplyTo({ id: c.id, nickname: c.nickname });
+    inputRef.current?.focus();
+  }
+
   async function load(s: CommentSortKey = sort) {
     try {
       const res = await fetch(
@@ -2046,10 +1800,10 @@ function CommentModal({
   }, [post.id, sort]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") exit(onClose); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, exit]);
+  }, [onClose]);
 
   async function submit() {
     const typed = text.trim();
@@ -2069,6 +1823,7 @@ function CommentModal({
       if (!res.ok) throw new Error(data.error || "댓글을 저장하지 못했습니다.");
       setText("");
       setReplyTo(null);
+      if (inputRef.current) inputRef.current.style.height = "auto";
       onCountChange(1);
       await load();
     } catch (e) {
@@ -2078,116 +1833,42 @@ function CommentModal({
     }
   }
 
-  function startReply(c: FeedComment) {
-    setReplyTo({ id: c.id, nickname: c.nickname });
-    setText("");
-    inputRef.current?.focus();
-  }
-
-  // 이모지 줄을 누르면 입력칸의 커서 자리에 넣는다.
-  function insertEmoji(emoji: string) {
-    const input = inputRef.current;
-    const start = input?.selectionStart ?? text.length;
-    const end = input?.selectionEnd ?? text.length;
-    setText(text.slice(0, start) + emoji + text.slice(end));
-    const caret = start + emoji.length;
-    requestAnimationFrame(() => {
-      const el = inputRef.current;
-      if (!el) return;
-      el.focus();
-      try { el.setSelectionRange(caret, caret); } catch { /* 일부 WebView 는 지원 안 함 */ }
-    });
-  }
-
-  // 위쪽 손잡이 영역을 아래로 끌어 닫기(좁은 화면 바텀시트에서만). 손가락을 따라 내려오고, 충분히 내렸거나 빠르게 밀면 닫힌다.
-  const dragRef = useRef<{ y: number; t: number; id: number } | null>(null);
-  function onGrabDown(e: React.PointerEvent<HTMLDivElement>) {
-    if (window.innerWidth >= 720) return;
-    dragRef.current = { y: e.clientY, t: Date.now(), id: e.pointerId };
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const sheet = sheetRef.current;
-    if (sheet) sheet.style.transition = "none";
-  }
-  function onGrabMove(e: React.PointerEvent<HTMLDivElement>) {
-    const d = dragRef.current;
-    const sheet = sheetRef.current;
-    if (!d || !sheet) return;
-    const dy = Math.max(0, e.clientY - d.y);
-    sheet.style.transform = `translateY(${dy}px)`;
-  }
-  function onGrabUp(e: React.PointerEvent<HTMLDivElement>) {
-    const d = dragRef.current;
-    const sheet = sheetRef.current;
-    dragRef.current = null;
-    if (!d || !sheet) return;
-    const dy = Math.max(0, e.clientY - d.y);
-    const speed = dy / Math.max(1, Date.now() - d.t); // px/ms
-    if (dy > 110 || (dy > 40 && speed > 0.6)) {
-      // 끌어 내린 자리에서 이어서 내려가 닫는다(처음 위치로 튀지 않게 키프레임 대신 transition).
-      setDragged(true);
-      sheet.style.transition = "transform 0.22s cubic-bezier(0.4, 0, 1, 1)";
-      sheet.style.transform = "translateY(100%)";
-      exit(onClose);
-    } else {
-      sheet.style.transition = "transform 0.42s cubic-bezier(0.22, 1.25, 0.36, 1)";
-      sheet.style.transform = "";
-    }
-  }
-
   const total = countComments(comments);
 
   return (
-    <div
-      ref={overlayRef}
-      className={`community-comment-modal${leaving ? " is-leaving" : ""}${dragged ? " is-dragged" : ""}`}
-      style={{ paddingBottom: keyboardInset }}
-      onClick={close}
-    >
+    <div ref={overlayRef} className="community-comment-modal" style={{ paddingBottom: keyboardInset }} onClick={onClose}>
       {/* 키보드가 뜨면 남은 영역을 꽉 채운다 — 고정 높이로 두면 입력창이 시트 밖으로 밀려 잘린다. */}
       <div
-        ref={sheetRef}
         className="community-comment-sheet"
         style={keyboardInset > 0 ? { height: "100%" } : undefined}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-label="댓글"
       >
-        <div className="ccs-grab" onPointerDown={onGrabDown} onPointerMove={onGrabMove} onPointerUp={onGrabUp} onPointerCancel={onGrabUp}>
-          <span className="ccs-handle" aria-hidden="true" />
-          <div className="ccs-head">
+        <div className="ccs-head">
+          <div style={{ minWidth: 0 }}>
             <p className="ccs-title">댓글 {total}</p>
-            <button type="button" className="ccs-close" onClick={close} onPointerDown={(e) => e.stopPropagation()} aria-label="닫기">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-                <line x1="6" y1="6" x2="18" y2="18" />
-                <line x1="18" y1="6" x2="6" y2="18" />
-              </svg>
-            </button>
+            <p className="ccs-sub">{post.title}</p>
           </div>
-        </div>
-        <div className="ccs-sortwrap">
-          <button type="button" className="ccs-sortbtn" aria-haspopup="listbox" aria-expanded={sortOpen} onClick={() => setSortOpen((v) => !v)}>
-            {COMMENT_SORTS.find((x) => x.key === sort)?.label}
-            <SortArrowsIcon />
+          <button type="button" className="ccs-close" onClick={onClose} aria-label="닫기">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+              <line x1="6" y1="6" x2="18" y2="18" />
+              <line x1="18" y1="6" x2="6" y2="18" />
+            </svg>
           </button>
-          {sortOpen && (
-            <>
-              <div className="ccs-sort-backdrop" onClick={() => setSortOpen(false)} />
-              <div className="ccs-sort-menu" role="listbox">
-                {COMMENT_SORTS.map((x) => (
-                  <button
-                    key={x.key}
-                    type="button"
-                    role="option"
-                    aria-selected={sort === x.key}
-                    className={`ccs-sort-item${sort === x.key ? " on" : ""}`}
-                    onClick={() => { setSortOpen(false); setSort(x.key); }}
-                  >
-                    {x.label}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
+        </div>
+        <div className="ccs-sorts" role="tablist" aria-label="댓글 정렬">
+          {COMMENT_SORTS.map((s) => (
+            <button
+              key={s.key}
+              type="button"
+              className={`ccs-sort${sort === s.key ? " is-on" : ""}`}
+              aria-selected={sort === s.key}
+              onClick={() => setSort(s.key)}
+            >
+              {s.label}
+            </button>
+          ))}
         </div>
         <div className="ccs-list">
           {loading ? (
@@ -2204,7 +1885,6 @@ function CommentModal({
                 key={c.id}
                 c={c}
                 meId={meId}
-                activeReplyId={replyTo?.id ?? ""}
                 onEdit={editComment}
                 onDelete={deleteComment}
                 onToggleLike={toggleCommentLike}
@@ -2215,37 +1895,33 @@ function CommentModal({
           )}
         </div>
         {msg && <p className="ccs-msg">{msg}</p>}
-        <div className="ccs-dock">
-          <EmojiBar className="ccs-react-bar" onPick={insertEmoji} />
-          <form className="ccs-compose" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-            <span className="ccs-av is-me" aria-hidden="true">
-              {me?.avatar ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={me.avatar} alt="" referrerPolicy="no-referrer" />
-              ) : (
-                (me?.nickname ?? "나").slice(0, 1)
-              )}
-            </span>
-            <div className="ccs-bar">
-              {replyTo && (
-                <button type="button" className="ccs-mention" onClick={() => setReplyTo(null)} aria-label={`${replyTo.nickname}님 답글 취소`}>
-                  @{replyTo.nickname}
-                </button>
-              )}
-              <input
-                ref={inputRef}
-                className="ccs-input"
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                placeholder={replyTo ? "" : "댓글로 의견을 남겨보세요"}
-                enterKeyHint="send"
-                aria-label={replyTo ? `${replyTo.nickname}님에게 답글` : "댓글 입력"}
-              />
-              <button type="submit" className="ccs-send" disabled={posting || !text.trim()} aria-label="등록">
-                <SendUpIcon />
-              </button>
-            </div>
-          </form>
+        {replyTo && (
+          <div className="ccs-replying">
+            <span><b>{replyTo.nickname}</b>님에게 답글</span>
+            <button type="button" className="ccs-action" onClick={() => setReplyTo(null)}>취소</button>
+          </div>
+        )}
+        <div className="ccs-compose">
+          {/* 글자가 너비를 넘으면 줄바꿈되며 높이가 늘어난다(최대 120px, 그 뒤는 스크롤). Enter=등록, Shift+Enter=줄바꿈 */}
+          <textarea
+            ref={inputRef}
+            value={text}
+            rows={1}
+            onChange={(e) => setText(e.target.value)}
+            onInput={(e) => { const el = e.currentTarget; el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 120) + "px"; }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+            placeholder={replyTo ? "답글을 입력하세요" : "댓글을 입력하세요"}
+            className="ccs-input"
+            aria-label="댓글 입력"
+          />
+          <button type="button" className="ccs-submit" onClick={submit} disabled={posting || !text.trim()}>
+            등록
+          </button>
         </div>
       </div>
     </div>
@@ -2282,8 +1958,6 @@ function CommunityStyles() {
       }
       .community-panel-body {
         flex: 1;
-        display: flex;
-        flex-direction: column;
         min-height: 0;
         overflow-y: auto;
         overscroll-behavior: contain;
@@ -2308,37 +1982,6 @@ function CommunityStyles() {
          헤더 아래에 빈 줄이 하나 더 생겨 헤더가 두 개처럼 보인다 → 여백을 걷어낸다. */
       .community-panel .community-detail-shell {
         padding-top: 0;
-      }
-      /* 상세 하단 고정 입력창(.cpd-dock)은 뷰포트 기준 fixed 라 패널 밖으로 나온다 →
-         패널 안에서는 스크롤 칸 맨 아래에 붙는 sticky 로 바꾼다. */
-      .community-panel .cpd-dock-overlay {
-        position: sticky;
-        top: auto;
-        right: auto;
-        left: auto;
-        bottom: 0;
-        z-index: 5;
-        pointer-events: auto;
-      }
-      .community-panel .cpd-dock {
-        position: static;
-        transform: none;
-        width: 100%;
-      }
-      .community-panel .community-detail-page {
-        padding-bottom: 0;
-        flex: 1 0 auto;
-        display: flex;
-        flex-direction: column;
-      }
-      .community-panel .community-detail-shell {
-        flex: 1 0 auto;
-        display: flex;
-        flex-direction: column;
-        width: 100%;
-      }
-      .community-panel .cpd-dock-overlay {
-        margin-top: auto;
       }
       .community-panel-close {
         position: absolute;
@@ -2378,79 +2021,80 @@ function CommunityStyles() {
       .community-topbar {
         position: fixed;
         top: 0;
-        /* 가운데 정렬을 transform 으로 하면 페이지 진입 애니메이션(.page-enter > * > *, transform 덮어씀)이 도는 동안
-           헤더가 절반 폭만큼 오른쪽에 있다가 끝나는 순간 왼쪽으로 '뚝' 튄다 → 좌우 0 + 자동 마진으로 가운데 둔다. */
-        left: 0;
-        right: 0;
-        margin-left: auto;
-        margin-right: auto;
+        left: 50%;
         z-index: 80;
         width: min(100vw, 720px);
         max-width: 720px;
         box-sizing: border-box;
         display: grid;
         gap: 12px;
-        /* 맨 위에서는 배경·보더가 없다. 스크롤을 내리면 아래로 옅어지는 그라데이션이 스르륵 나온다. */
-        background: transparent;
-        padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 8px;
+        transform: translateX(-50%);
+        background: var(--c-bg);
+        border-bottom: 1px solid var(--c-bg-muted-6);
+        padding: calc(14px + env(safe-area-inset-top, 0px)) 16px 12px;
+        transition: gap 0.24s cubic-bezier(0.22, 1, 0.36, 1), padding 0.24s cubic-bezier(0.22, 1, 0.36, 1);
       }
-      .community-topbar::before {
-        content: "";
-        position: absolute;
-        top: 0;
-        left: 0;
-        right: 0;
-        height: calc(100% + 22px);
-        z-index: -1;
-        background: linear-gradient(to bottom, var(--c-bg) 0%, var(--c-bg) 55%, transparent 100%);
-        opacity: 0;
-        transition: opacity 0.28s ease;
-        pointer-events: none;
-      }
-      .community-topbar.is-scrolled::before { opacity: 1; }
-      /* 카테고리 탭: 아이콘 옆에 글자(16px, 얇게). 스크롤로 접히거나 움직이지 않는다. */
-      .community-topbar .tabrail { gap: 4px; padding: 0; align-items: center; }
+      /* 스크롤을 내리면 카테고리 탭이 '아이콘 위·라벨 아래'에서 '아이콘 옆 라벨'로
+         접히며 헤더가 그만큼 낮아진다. flex-direction은 애니메이션이 안 되므로
+         라벨을 절대배치로 두고 위치·크기만 바꾼다 → 매 프레임 부드럽게 이어진다.
+         (--cw = 접혔을 때 항목 너비. 라벨 길이가 달라 마운트 후 JS로 재서 넣는다) */
       .community-topbar .tabrail-item {
+        position: relative;
         flex-direction: row;
-        align-items: center;
-        gap: 6px;
-        width: auto;
-        height: 44px;
-        padding: 0 14px 0 8px;
-        border-radius: 14px;
+        justify-content: flex-start;
+        width: 64px;
+        height: 67px;
+        padding: 0;
+        transition: width 0.26s cubic-bezier(0.22, 1, 0.36, 1), height 0.26s cubic-bezier(0.22, 1, 0.36, 1);
       }
-      .community-topbar .tabrail-ico { flex: none; width: 30px; height: 30px; border-radius: 10px; }
-      .community-topbar .tabrail-ico img { width: 22px; height: 22px; }
-      .community-topbar .tabrail-label { font-size: 16px; font-weight: 500; letter-spacing: -0.3px; color: var(--c-text-4c, #8b95a1); }
-      .community-topbar .tabrail-item.is-on .tabrail-label { color: var(--c-text); }
-      /* ── 검색창 펼침: clip-path 로 오른쪽 버튼 크기(48px)에서 전체 폭까지 자라게 한다.
-         폭을 직접 애니메이션하면 레이아웃이 매 프레임 바뀌어 끊기고, clip-path 는 합성만 해서 부드럽다. ── */
-      .community-topbar-inner { position: relative; }
-      .csb { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 3; display: flex; align-items: center; pointer-events: none; }
-      .csb.is-open { pointer-events: auto; }
-      .csb-pill {
-        position: relative; flex: 1; min-width: 0; height: 36px; box-sizing: border-box;
-        display: flex; align-items: center; gap: 8px; padding: 0 6px 0 14px;
-        border-radius: 18px; background: var(--c-bg-muted-2, #f2f4f6);
-        clip-path: inset(0 0 0 calc(100% - 48px) round 18px);
-        transition: clip-path 0.55s cubic-bezier(0.22, 1, 0.36, 1);
-        will-change: clip-path;
+      /* 부드럽게: 위치·크기 변화를 레이아웃 속성(left/top/width/height/font-size) 대신
+         transform 으로 준다. font-size 애니메이션은 매 프레임 글자를 다시 래스터라이즈해
+         '프레임 보이는' 끊김의 주범이라 scale 로 대체한다. */
+      .community-topbar .tabrail-ico {
+        position: absolute;
+        left: 0;
+        top: 0;
+        /* 40px 아이콘을 64px 항목 안에서 가로 중앙·상단(4px)에 */
+        transform: translate(12px, 4px);
+        transform-origin: top left;
+        will-change: transform;
+        transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease;
       }
-      .csb.is-open .csb-pill { clip-path: inset(0 0 0 0 round 18px); }
-      .csb-ico, .csb-input, .csb-clear, .csb-cancel { opacity: 0; transition: opacity 0.18s ease; }
-      .csb.is-open .csb-ico, .csb.is-open .csb-input, .csb.is-open .csb-clear, .csb.is-open .csb-cancel { opacity: 1; transition: opacity 0.3s ease 0.14s; }
-      .csb-ico { flex: none; color: var(--c-text-4c, #8b95a1); }
-      .csb-input { flex: 1; min-width: 0; height: 36px; border: none; outline: none; background: transparent; color: var(--c-text); font-size: 16px; font-family: inherit; caret-color: #3182f6; padding: 0; }
-      .csb-input::placeholder { color: var(--c-text-5, #b0b8c1); }
-      .csb-clear { flex: none; width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: none; border-radius: 50%; background: var(--c-text-5, #b0b8c1); color: var(--c-bg, #fff); cursor: pointer; }
-      .csb-cancel { flex: none; height: 28px; padding: 0 10px; border: none; background: none; color: var(--c-text-3, #6b7684); font-size: 15px; font-weight: 600; letter-spacing: -0.3px; font-family: inherit; cursor: pointer; white-space: nowrap; }
-      /* 펼치면 탭은 옆으로 비켜 사라지고, 원래 검색 버튼은 입력창 속으로 녹아든다. */
-      .community-mobile-filters { transition: opacity 0.28s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
-      .community-topbar.is-searching .community-mobile-filters { opacity: 0; transform: translateX(-18px); pointer-events: none; }
-      .community-topbar .community-icon-button { transition: opacity 0.2s ease, background 0.16s ease; }
-      .community-topbar.is-searching .community-icon-button { opacity: 0; pointer-events: none; }
-      @media (min-width: 720px) { .csb { display: none; } }
-      @media (prefers-reduced-motion: reduce) { .csb-pill, .community-mobile-filters { transition: none; } }
+      .community-topbar .tabrail-label {
+        position: absolute;
+        left: 0;
+        top: 0;
+        font-size: 12.5px;
+        /* 항목(64px) 하단 중앙: 가로 중앙은 부모 폭에 의존하므로 %가 필요하지만,
+           transform 으로만 옮겨 레이아웃을 안 건드린다. */
+        transform: translate(calc(32px - 50%), 46px) scale(0.88);
+        transform-origin: left top;
+        will-change: transform;
+        transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), color 0.16s ease;
+      }
+      .community-topbar.is-compact .tabrail-item {
+        width: var(--cw, 96px);
+        height: 36px;
+      }
+      .community-topbar.is-compact .tabrail-ico {
+        transform: translate(3px, 3px) scale(0.75);
+      }
+      .community-topbar.is-compact .tabrail-label {
+        transform: translate(38px, 11px) scale(1);
+      }
+      /* 전역 .tabrail-item:active .tabrail-ico { transform: scale(0.94) } 가 위치 transform 을
+         덮어써 탭 누를 때 아이콘이 튀는 걸 막는다 — 위치는 유지하고 눌림만 살짝. */
+      .community-topbar .tabrail-item:active .tabrail-ico {
+        transform: translate(12px, 4px) scale(0.95);
+      }
+      .community-topbar.is-compact .tabrail-item:active .tabrail-ico {
+        transform: translate(3px, 3px) scale(0.71);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .community-topbar {
+          transition: none;
+        }
+      }
       .community-topbar-inner {
         display: flex;
         align-items: center;
@@ -2621,29 +2265,21 @@ function CommunityStyles() {
       }
       .wp-tab.is-on { color: var(--c-text); }
 
-      /* 가로 카드 줄: 칼로 자른 듯 끊기지 않게 양끝이 스르륵 사라진다.
-         트랙을 화면 가장자리까지 내밀고(--wp-b, 페이지 좌우 여백만큼) 그 여백 구간에만 배경색 그라데이션을 얹는다.
-         멈춰 있을 땐 첫 카드가 그대로 보이고, 스크롤하면 카드가 가장자리에서 녹는다.
-         (스크롤 영역에 mask 를 씌우면 매 프레임 전체를 다시 칠해 끊겨서, 위에 얹는 오버레이로 바꿨다) */
       .weekly-popular-viewport {
-        --wp-b: 16px;
         position: relative;
-        margin-left: calc(var(--wp-b) * -1);
-        margin-right: calc(var(--wp-b) * -1);
       }
-      .weekly-fade {
+      .weekly-edge {
         position: absolute;
         top: 0;
         bottom: 0;
-        width: var(--wp-b);
+        width: 34px;
         pointer-events: none;
         z-index: 2;
+        transition: opacity 0.3s ease;
       }
-      .weekly-fade-l { left: 0; background: linear-gradient(to right, var(--c-bg), transparent); }
-      .weekly-fade-r { right: 0; background: linear-gradient(to left, var(--c-bg), transparent); }
-      @supports (background: color-mix(in srgb, red 50%, transparent)) {
-        .weekly-fade-l { background: linear-gradient(to right, var(--c-bg) 0%, color-mix(in srgb, var(--c-bg) 80%, transparent) 30%, color-mix(in srgb, var(--c-bg) 40%, transparent) 62%, transparent 100%); }
-        .weekly-fade-r { background: linear-gradient(to left, var(--c-bg) 0%, color-mix(in srgb, var(--c-bg) 80%, transparent) 30%, color-mix(in srgb, var(--c-bg) 40%, transparent) 62%, transparent 100%); }
+      .weekly-edge-right {
+        right: 0;
+        background: linear-gradient(to left, var(--c-bg) 0%, transparent 100%);
       }
       .weekly-popular-track {
         display: flex;
@@ -2651,10 +2287,9 @@ function CommunityStyles() {
         overflow-x: auto;
         scroll-snap-type: x mandatory;
         -webkit-overflow-scrolling: touch;
-        /* 내민 여백만큼 안쪽 여백을 줘서 시작·끝 카드가 원래 줄에 맞게 선다 */
-        padding: 20px var(--wp-b) 10px;
-        scroll-padding-left: var(--wp-b);
-        scroll-padding-right: var(--wp-b);
+        scroll-padding-left: 2px;
+        /* 메달이 카드 위로 살짝 걸쳐지므로(위로 삐져나옴) 트랙 상단 여백을 줘서 안 잘리게 */
+        padding: 20px 0 10px;
         scrollbar-width: none;
       }
       .weekly-popular-track::-webkit-scrollbar { display: none; }
@@ -2672,8 +2307,7 @@ function CommunityStyles() {
         border: 1px solid var(--c-bg-muted-6);
         background: var(--c-bg);
         cursor: pointer;
-        transition: opacity 0.7s cubic-bezier(0.22, 0.61, 0.36, 1);
-        will-change: opacity;
+        transition: opacity 0.35s ease;
       }
       /* 마지막 카드는 왼쪽 끝에 못 붙으므로(뒤 콘텐츠 없음) 오른쪽 끝 정렬로 스냅 →
          스크롤 최대치가 유효한 스냅 지점이 돼 끝에서 되당겨지는 '뚜둑'이 사라진다. */
@@ -2689,6 +2323,7 @@ function CommunityStyles() {
         height: 40px;
         z-index: 2;
         pointer-events: none;
+        filter: drop-shadow(0 2px 3px rgba(15, 23, 42, 0.1));
       }
       .weekly-popular-top {
         display: flex;
@@ -2766,23 +2401,26 @@ function CommunityStyles() {
         display: grid;
         gap: 0;
       }
-      /* 토스 커뮤니티식 카드(프리티풀 .tcard 와 같은 문법). 눌러도 어두워지거나 줄어들지 않는다(딤·스케일 없음). */
       .community-post-card {
         display: grid;
-        gap: 12px;
+        gap: 10px;
         border-bottom: 1px solid var(--c-bg-muted-6);
         background: transparent;
-        padding: 20px 2px 14px;
+        padding: 17px 2px 18px;
         cursor: pointer;
         animation: communityCardIn 0.22s ease;
+        transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.18s ease, background 0.18s ease;
+        /* 모바일 탭 시 회색 플래시(눌린 듯 어두워짐) 제거 */
         -webkit-tap-highlight-color: transparent;
-        transform: none;
       }
-      .community-post-card:hover,
-      .community-post-card:active {
-        transform: none;
-        background: transparent;
-        opacity: 1;
+      /* 호버 반응(이동+음영)은 마우스가 있는 기기에서만. 터치에선 :hover 가 눌린 채로
+         남아 '어두워지고 살짝 밀리는' 잔상이 생겼다 → hover 가능 기기로 한정. */
+      @media (hover: hover) {
+        .community-post-card:hover {
+          transform: translateX(2px);
+          border-color: var(--c-border-strong-4);
+          background: var(--c-bg-soft-3);
+        }
       }
       .community-post-card:focus-visible,
       .community-icon-button:focus-visible,
@@ -2792,60 +2430,21 @@ function CommunityStyles() {
         outline-offset: 3px;
       }
       .community-post-head {
-        display: flex;
+        display: grid;
+        grid-template-columns: 38px minmax(0, 1fr) auto;
         align-items: center;
-        gap: 12px;
-      }
-      .tc-ava-wrap {
-        position: relative;
-        flex: none;
-        width: 52px;
-        height: 52px;
-      }
-      .tc-who {
-        min-width: 0;
-        flex: 1;
-      }
-      .tc-ava-wrap.is-link, .tc-who.is-link { cursor: pointer; }
-      /* 아바타 오른쪽 아래에 겹치는 파란 알약(토스 '주주' 자리 = 게시판 이름) */
-      /* 닉네임 글자에 게시판 색 그라데이션(글자 모양으로만 칠한다) */
-      .tc-name {
-        min-width: 0;
-        overflow-wrap: anywhere;
-        -webkit-background-clip: text;
-        background-clip: text;
-        -webkit-text-fill-color: transparent;
-        color: transparent;
-      }
-      .tc-role {
-        position: absolute;
-        right: -8px;
-        bottom: -3px;
-        max-width: 64px;
-        height: 20px;
-        padding: 0 7px;
-        border-radius: 999px;
-        background: #3182f6;
-        color: #fff;
-        font-size: 11.5px;
-        font-weight: 700;
-        line-height: 20px;
-        letter-spacing: -0.2px;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        box-shadow: 0 0 0 2px var(--c-bg, #fff);
+        gap: 10px;
       }
       .community-avatar {
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 52px;
-        height: 52px;
+        width: 38px;
+        height: 38px;
         border-radius: 999px;
         background: var(--c-bg-muted);
-        color: #a3acb8; /* 사진이 없을 때 첫 글자: 연한 쿨그레이 */
-        font-size: 19px;
+        color: var(--c-text);
+        font-size: 15px;
         font-weight: 700;
         overflow: hidden;
       }
@@ -2904,19 +2503,14 @@ function CommunityStyles() {
       .community-post-author {
         margin: 0;
         color: var(--c-text);
-        font-size: 17px;
+        font-size: 14px;
         font-weight: 700;
-        letter-spacing: -0.3px;
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
       }
       .community-post-date {
-        margin: 3px 0 0;
+        margin: 2px 0 0;
         color: var(--c-text-4c);
-        font-size: 14.5px;
+        font-size: 12px;
         font-weight: 500;
-        letter-spacing: -0.2px;
       }
       .community-group-badge {
         border-radius: 999px;
@@ -2929,16 +2523,14 @@ function CommunityStyles() {
       .community-post-title {
         margin: 0;
         color: var(--c-text);
-        font-size: 17.5px;
-        line-height: 1.55;
+        font-size: 18px;
+        line-height: 1.35;
         font-weight: 700;
-        letter-spacing: -0.3px;
       }
       .community-post-content {
         margin: 0;
-        color: var(--c-text);
-        font-size: 17.5px;
-        letter-spacing: -0.3px;
+        color: var(--c-text-2d);
+        font-size: 14px;
         line-height: 1.65;
         white-space: pre-wrap;
         display: -webkit-box;
@@ -3040,22 +2632,44 @@ function CommunityStyles() {
       }
       .community-post-metrics {
         display: flex;
-        align-items: center;
-        gap: 22px;
-        margin-top: 2px;
+        flex-wrap: wrap;
+        gap: 12px;
         color: var(--c-text-3);
-        font-size: 17px;
-        font-weight: 500;
-        letter-spacing: -0.2px;
+        font-size: 13px;
+        font-weight: 600;
       }
       .community-post-metrics span {
         display: inline-flex;
         align-items: center;
         gap: 4px;
       }
-      .community-post-metrics .tc-more {
-        margin-left: auto;
+      /* 목록에서 바로 누르는 좋아요/댓글 버튼 — 텍스트처럼 보이되 눌리는 티(축소/음영)는 없앤다. */
+      .community-metric-btn {
+        appearance: none;
+        border: none;
+        background: none;
+        padding: 0;
+        margin: 0;
+        font: inherit;
+        color: inherit;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        transition: color 0.15s ease;
       }
+      .community-metric-btn:disabled {
+        cursor: default;
+      }
+      .community-metric-btn.is-liked {
+        color: var(--c-danger-b, #e8544e);
+      }
+      .community-metric-btn.is-reposted {
+        color: #03a94d;
+      }
+      .community-avatar.is-link, .community-post-who.is-link { cursor: pointer; }
+      .community-post-who { min-width: 0; }
       .community-link-toast {
         position: fixed;
         left: 50%;
@@ -3071,39 +2685,12 @@ function CommunityStyles() {
         white-space: nowrap;
         pointer-events: none;
       }
-      /* 목록에서 바로 누르는 좋아요/댓글 버튼 — 텍스트처럼 보이되 눌리는 티(축소/음영)는 없앤다. */
-      .community-metric-btn {
-        appearance: none;
-        border: none;
-        background: none;
-        padding: 0;
-        margin: 0;
-        font: inherit;
-        color: inherit;
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        cursor: pointer;
-        -webkit-tap-highlight-color: transparent;
-        transition: color 0.15s ease;
-      }
-      .community-metric-btn:active { transform: none; opacity: 1; }
-      .community-metric-btn:disabled {
-        cursor: default;
-      }
-      .community-metric-btn.is-reposted { color: #03a94d; }
-      .community-metric-btn.is-reposted svg { animation: repostSpin 0.55s cubic-bezier(0.34, 1.56, 0.64, 1); }
-      @keyframes repostSpin { from { transform: rotate(-180deg) scale(0.7); } to { transform: none; } }
-      .community-metric-btn.is-liked {
-        color: var(--c-danger-b, #e8544e);
-      }
       @media (hover: hover) {
         .community-metric-btn:not(.is-liked):hover {
           color: var(--c-text);
         }
       }
-      /* ── 목록 댓글 모달(바텀시트) — 글 상세와 같은 토스 톤 ──
-         열릴 때: 딤 페이드 + 시트가 스프링으로 올라오고 목록이 차례로 떠오른다. 닫을 때(.is-leaving): 내려가며 사라진다. */
+      /* ── 목록 댓글 모달(바텀시트) ── */
       .community-comment-modal {
         position: fixed;
         top: 0; right: 0; bottom: 0; left: 0; /* inset 단축은 구형 안드로이드 WebView 가 모른다 */
@@ -3113,7 +2700,7 @@ function CommunityStyles() {
         display: flex;
         align-items: flex-end;
         justify-content: center;
-        animation: mdlFade 0.24s ease-out backwards;
+        animation: communityPanelFade 0.16s ease;
       }
       .community-comment-sheet {
         width: 100%;
@@ -3128,40 +2715,37 @@ function CommunityStyles() {
         border-top-left-radius: 24px;
         border-top-right-radius: 24px;
         box-shadow: 0 -14px 40px rgba(15, 23, 42, 0.18);
-        animation: mdlSheet 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards;
-        /* WebView 에서 border-radius + overflow:hidden 이 자식 레이어를 깨는 일이 있어 자식에 라운드를 직접 준다 */
+        animation: communitySheetUp 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+        overflow: hidden;
       }
-      .community-comment-modal.is-leaving { pointer-events: none; animation: mdlFadeOut 0.24s ease-in forwards; }
-      .community-comment-modal.is-leaving .community-comment-sheet { animation: mdlSheetOut 0.26s cubic-bezier(0.4, 0, 1, 1) forwards; }
-      /* 끌어서 닫을 땐 손가락이 놓은 자리에서 이어 내려가야 하므로 키프레임 대신 인라인 transition 을 쓴다. */
-      .community-comment-modal.is-leaving.is-dragged .community-comment-sheet { animation: none; }
       @media (min-width: 720px) {
         .community-comment-modal { align-items: center; }
-        .community-comment-sheet { border-radius: 24px; height: auto; min-height: 50%; max-height: 74%; animation-name: mdlPop; animation-duration: 0.42s; }
-        .community-comment-modal.is-leaving .community-comment-sheet { animation-name: mdlPopOut; animation-duration: 0.22s; }
-        .ccs-handle { display: none; }
+        .community-comment-sheet { border-radius: 24px; height: auto; min-height: 50%; max-height: 74%; }
       }
-      @media (prefers-reduced-motion: reduce) {
-        .community-comment-modal, .community-comment-sheet, .ccs-c { animation: none !important; }
-      }
-      /* 위쪽 손잡이+제목 줄 — 여기를 아래로 끌면 닫힌다 */
-      .ccs-grab { flex-shrink: 0; touch-action: none; cursor: grab; }
-      .ccs-handle { display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--c-bg-muted-8, #d1d6db); margin: 10px auto 0; }
       .ccs-head {
         display: flex;
-        align-items: center;
+        align-items: flex-start;
         justify-content: space-between;
         gap: 12px;
-        padding: 10px 12px 4px 20px;
+        padding: 16px 16px 12px;
+        border-bottom: 1px solid var(--c-bg-muted-6);
       }
-      .ccs-title { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.3px; color: var(--c-text); }
+      .ccs-title { margin: 0; font-size: 16px; font-weight: 700; color: var(--c-text); }
+      .ccs-sub {
+        margin: 3px 0 0;
+        font-size: 13px;
+        color: var(--c-text-4);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
       .ccs-close {
         flex-shrink: 0;
-        width: 40px;
-        height: 40px;
-        border-radius: 12px;
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
         border: none;
-        background: transparent;
+        background: var(--c-bg-muted);
         color: var(--c-text-3);
         cursor: pointer;
         display: inline-flex;
@@ -3169,14 +2753,6 @@ function CommunityStyles() {
         justify-content: center;
         -webkit-tap-highlight-color: transparent;
       }
-      /* 정렬 드롭다운 '인기순 ⇅' */
-      .ccs-sortwrap { position: relative; flex-shrink: 0; padding: 0 20px; }
-      .ccs-sortbtn { display: inline-flex; align-items: center; gap: 4px; padding: 8px 0; border: none; background: none; color: var(--c-text-3, #6b7684); font-size: 16px; font-weight: 500; letter-spacing: -0.3px; cursor: pointer; font-family: inherit; }
-      .ccs-sort-backdrop { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 1; }
-      .ccs-sort-menu { position: absolute; top: calc(100% - 2px); left: 14px; z-index: 2; min-width: 150px; display: grid; padding: 8px; background: var(--c-bg, #fff); border-radius: 18px; box-shadow: 0 16px 48px rgba(15, 23, 42, 0.16), 0 2px 10px rgba(15, 23, 42, 0.06); animation: ccsMenuIn 0.28s cubic-bezier(0.33, 1, 0.68, 1) backwards; transform-origin: top left; }
-      .ccs-sort-item { display: flex; align-items: center; padding: 11px 12px; border: none; background: none; border-radius: 12px; color: var(--c-text-2c, #333d4b); font-size: 16px; font-weight: 500; text-align: left; cursor: pointer; font-family: inherit; }
-      .ccs-sort-item.on { color: #3182f6; font-weight: 700; }
-      @keyframes ccsMenuIn { from { opacity: 0; transform: scale(0.92); } to { opacity: 1; transform: none; } }
       .ccs-list {
         flex: 1 1 auto;
         /* 0 까지 줄어들 수 있어야 좁은 화면에서 입력창이 밀려나지 않는다. */
@@ -3184,9 +2760,10 @@ function CommunityStyles() {
         overflow-y: auto;
         overscroll-behavior: contain;
         -webkit-overflow-scrolling: touch;
-        padding: 4px 20px 12px;
+        padding: 12px 16px;
         display: flex;
         flex-direction: column;
+        gap: 14px;
       }
       .ccs-empty-sleep { display: flex; flex-direction: column; align-items: center; gap: 8px; }
       .ccs-empty-sleep img { display: block; }
@@ -3199,91 +2776,130 @@ function CommunityStyles() {
         font-size: 14px;
         font-weight: 500;
       }
-      /* 댓글 한 줄: 아바타 · 이름·시간 / 본문 / 하트·답글·⋯ (답글은 본문 칸 안에 들여써서 이어진다) */
-      .ccs-c { display: flex; gap: 12px; padding: 14px 0 10px; animation: mdlRise 0.5s cubic-bezier(0.22, 0.61, 0.36, 1) backwards; }
-      .ccs-c:nth-child(1) { animation-delay: 0.16s; }
-      .ccs-c:nth-child(2) { animation-delay: 0.21s; }
-      .ccs-c:nth-child(3) { animation-delay: 0.26s; }
-      .ccs-c:nth-child(4) { animation-delay: 0.31s; }
-      .ccs-c:nth-child(n+5) { animation-delay: 0.36s; }
-      .ccs-c.is-reply { padding: 10px 0 4px; animation: none; }
-      .ccs-c-main { min-width: 0; flex: 1; }
-      .ccs-item { display: flex; align-items: center; flex-wrap: wrap; gap: 0; }
-      .ccs-name { font-size: 16px; font-weight: 700; letter-spacing: -0.3px; color: var(--c-text-3, #6b7684); }
-      .ccs-time { margin-left: 5px; font-size: 15px; font-weight: 500; color: var(--c-text-4c, #8b95a1); }
-      /* 댓글 아바타(사진 or 첫 글자 — 사진이 없을 땐 연한 쿨그레이) */
+      .ccs-item { display: flex; align-items: center; gap: 6px; }
+      .ccs-name { font-size: 13px; font-weight: 700; color: var(--c-text); }
+      /* 댓글 아바타(사진 or 첫 글자) */
       .ccs-av {
         flex-shrink: 0;
-        width: 44px;
-        height: 44px;
+        width: 30px;
+        height: 30px;
         border-radius: 999px;
         overflow: hidden;
         background: var(--c-bg-muted);
-        color: #a3acb8;
-        font-size: 19px;
+        color: var(--c-text);
+        font-size: 13px;
         font-weight: 700;
         display: inline-flex;
         align-items: center;
         justify-content: center;
       }
-      .ccs-av.is-sm { width: 34px; height: 34px; font-size: 15px; }
       .ccs-av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      /* 댓글 정렬 탭 */
+      .ccs-sorts {
+        display: flex;
+        gap: 6px;
+        padding: 10px 16px 2px;
+        flex-wrap: wrap;
+      }
+      .ccs-sort {
+        border: 1px solid var(--c-bg-muted-8);
+        background: transparent;
+        color: var(--c-text-3);
+        border-radius: 999px;
+        padding: 6px 12px;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .ccs-sort.is-on {
+        background: var(--c-inverse);
+        border-color: var(--c-inverse);
+        color: #fff;
+      }
+      .ccs-time { font-size: 12px; font-weight: 500; color: var(--c-text-4); }
       .ccs-content {
-        margin: 4px 0 0;
-        font-size: 17px;
-        line-height: 1.6;
-        letter-spacing: -0.3px;
-        color: var(--c-text);
+        margin: 3px 0 0;
+        font-size: 14px;
+        line-height: 1.55;
+        color: var(--c-text-2d);
         white-space: pre-wrap;
         word-break: break-word;
-        overflow-wrap: anywhere;
       }
-      .ccs-c.is-active > .ccs-c-main > .ccs-content { background: rgba(49, 130, 246, 0.07); border-radius: 8px; }
-      .ccs-c-acts { display: flex; align-items: center; gap: 16px; margin-top: 6px; color: #6b7684; }
-      .ccs-like, .ccs-reply { display: inline-flex; align-items: center; gap: 5px; padding: 4px 2px; border: none; background: none; color: inherit; font-size: 15px; font-weight: 500; letter-spacing: -0.2px; font-family: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-      .ccs-like.is-liked { color: #f04452; }
-      .ccs-more { margin-left: auto; display: inline-flex; }
-      .ccs-replies { margin-top: 2px; }
       .ccs-msg {
         margin: 0;
-        padding: 6px 20px;
+        padding: 6px 16px;
         color: var(--c-brand-deep-2);
         font-size: 13px;
         font-weight: 600;
       }
+      .ccs-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
       .ccs-action {
-        border: none; background: none; padding: 4px 2px; font-size: 14px; font-weight: 600;
-        color: #6b7684; cursor: pointer; font-family: inherit; -webkit-tap-highlight-color: transparent;
+        border: none; background: none; padding: 0; font-size: 12px; font-weight: 600;
+        color: var(--c-text-4); cursor: pointer; -webkit-tap-highlight-color: transparent;
       }
       .ccs-action:disabled { opacity: 0.5; cursor: default; }
       .ccs-action.is-primary { color: var(--c-brand); font-weight: 700; }
       .ccs-action.is-danger { color: #D63A3A; font-weight: 700; }
-      .ccs-action.is-danger-soft { color: var(--c-danger-b, #e8544e); }
+      .ccs-action-dot { font-size: 12px; color: var(--c-text-5); }
+      .ccs-row-acts { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+      .ccs-row-acts .ccs-action.is-liked { color: var(--c-danger-b, #e8544e); }
+      .ccs-row-more { margin-left: auto; display: inline-flex; }
+      .ccs-replying { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 2px 0; font-size: 13px; color: var(--c-text-3); }
+      .ccs-replying b { color: var(--c-text); font-weight: 700; }
       .ccs-editbox { margin-top: 6px; }
       .ccs-edit {
         width: 100%; box-sizing: border-box; min-height: 60px; max-height: 160px; resize: none;
-        border: 1px solid var(--c-brand); border-radius: 12px; padding: 10px 12px;
-        font-size: 16px; line-height: 1.45; color: var(--c-text); background: var(--c-bg); outline: none; font-family: inherit;
+        border: 1px solid var(--c-brand); border-radius: 10px; padding: 9px 12px;
+        font-size: 16px; line-height: 1.45; color: var(--c-text); background: var(--c-bg); outline: none;
       }
       .ccs-editbtns { display: flex; justify-content: flex-end; gap: 14px; margin-top: 6px; }
       .ccs-confirm {
         margin-top: 8px; display: flex; align-items: center; gap: 12px;
-        padding: 8px 12px; border-radius: 12px; background: var(--c-bg-muted); font-size: 13.5px; color: var(--c-text-3);
+        padding: 8px 12px; border-radius: 10px; background: var(--c-bg-muted); font-size: 12.5px; color: var(--c-text-3);
       }
       .ccs-confirm span { flex: 1; }
-      /* 아래 고정 입력 영역: 이모지 줄 + 내 아바타 + 회색 입력창(답글이면 파란 @닉네임) */
-      .ccs-dock { flex-shrink: 0; background: var(--c-bg); padding: 6px 16px calc(12px + env(safe-area-inset-bottom, 0px)); }
-      .ccs-react-bar { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 8px; }
-      .emoji-bar-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: none; border-radius: 14px; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1); }
-      .emoji-bar-btn:active { transform: scale(0.86); }
-      .ccs-compose { display: flex; align-items: center; gap: 10px; }
-      .ccs-bar { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; box-sizing: border-box; height: 52px; padding: 8px 8px 8px 18px; border-radius: 26px; background: var(--c-bg-muted-2, #f2f4f6); }
-      .ccs-mention { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; border: none; background: none; color: #3182f6; font-size: 16px; font-weight: 500; letter-spacing: -0.2px; font-family: inherit; cursor: pointer; }
-      .ccs-input { flex: 1; min-width: 0; height: 36px; border: none; outline: none; background: transparent; color: var(--c-text); font-size: 16px; font-family: inherit; caret-color: #3182f6; padding: 0; }
-      .ccs-input::placeholder { color: var(--c-text-5, #b0b8c1); }
-      .ccs-send { flex: none; width: 48px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border: none; border-radius: 18px; background: #3182f6; cursor: pointer; transition: background 0.15s ease, transform 0.12s ease; }
-      .ccs-send:active:not(:disabled) { transform: scale(0.94); }
-      .ccs-send:disabled { background: #d1d6db; cursor: default; }
+      .ccs-compose {
+        display: flex;
+        align-items: flex-end;
+        gap: 8px;
+        padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+        border-top: 1px solid var(--c-bg-muted-6);
+        background: var(--c-bg);
+      }
+      .ccs-input {
+        flex: 1;
+        min-width: 0;
+        min-height: 44px;
+        max-height: 120px;
+        box-sizing: border-box;
+        border: 1px solid var(--c-border);
+        border-radius: 12px;
+        padding: 11px 14px;
+        font-size: 16px;
+        line-height: 1.4;
+        font-family: inherit;
+        color: var(--c-text);
+        background: var(--c-bg);
+        outline: none;
+        resize: none;
+        overflow-y: auto;
+      }
+      .ccs-input:focus { border-color: var(--c-brand); }
+      .ccs-submit {
+        flex-shrink: 0;
+        height: 44px;
+        padding: 0 18px;
+        border: none;
+        border-radius: 12px;
+        background: var(--c-inverse);
+        color: #fff;
+        font-size: 15px;
+        font-weight: 700;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .ccs-submit:disabled { opacity: 0.5; cursor: default; }
       @keyframes communitySheetUp {
         from { transform: translateY(28px); opacity: 0.6; }
         to { transform: translateY(0); opacity: 1; }
@@ -3296,7 +2912,8 @@ function CommunityStyles() {
         animation: communitySearchIn 0.18s ease;
       }
       .community-icon-button:hover {
-        background: var(--c-bg-muted-3, #e8ebed) !important;
+        background: var(--c-bg-soft) !important;
+        border-color: var(--c-border-strong) !important;
       }
       .community-floating-write {
         transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s ease, background 0.18s ease;
@@ -3362,7 +2979,7 @@ function CommunityStyles() {
           padding: 20px 4px 21px;
         }
         .community-post-title {
-          font-size: 18.5px;
+          font-size: 19px;
         }
       }
       /* 태블릿(>=744px): 좌측 세로 네비 알약(84px offset) + app-body 중앙 정렬 +
@@ -3374,8 +2991,7 @@ function CommunityStyles() {
           width: calc(min(100vw, 1024px) - 124px - env(safe-area-inset-left, 0px));
           max-width: none;
           right: auto;
-          margin-left: 0;
-          margin-right: 0;
+          transform: none;
         }
       }
       @media (min-width: 1180px) {
@@ -3401,14 +3017,13 @@ function CommunityStyles() {
 }
 
 // 카테고리 알약 칩: 선택은 짙은 차콜, 나머지는 연회색(보더 없이 면으로만 구분).
-// 검색 버튼 — 댓글 입력창과 같은 연한 회색 알약(48×36, 반경 18).
 const iconButtonStyle = {
-  width: 48,
-  height: 36,
-  border: "none",
-  borderRadius: 18,
-  background: "var(--c-bg-muted-2, #f2f4f6)",
-  color: "var(--c-text-2, #333d4b)",
+  width: 40,
+  height: 40,
+  border: "1px solid var(--c-border)",
+  borderRadius: 999,
+  background: "var(--c-bg)",
+  color: "var(--c-text)",
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
@@ -3423,6 +3038,13 @@ const inputStyle = {
   color: "var(--c-text)",
   fontSize: 16,
   boxSizing: "border-box",
+} as const;
+
+const searchStyle = {
+  ...inputStyle,
+  maxWidth: 1120,
+  margin: "0 auto",
+  background: "var(--c-bg)",
 } as const;
 
 const emptyPanelStyle = {
