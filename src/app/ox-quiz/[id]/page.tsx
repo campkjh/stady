@@ -6,16 +6,12 @@ import SideTapNavigation from "@/components/SideTapNavigation";
 import AlertModal from "@/components/AlertModal";
 import QuizMemoPad, { type MemoPadHandle } from "@/components/QuizMemoPad";
 import { useKeyboardInset } from "@/lib/useKeyboardInset";
-import { useModalExit } from "@/lib/useModalExit";
-import { useBodyScrollLock } from "@/lib/useBodyScrollLock";
-import { OxQuizTour } from "@/components/tours";
 import QuizTimer from "@/components/QuizTimer";
 import LoginRequired from "@/components/LoginRequired";
 import PremiumRequired from "@/components/PremiumRequired";
 import { maybePromptAppReviewAfterQuiz } from "@/lib/appReview";
-import { useSideTap } from "@/lib/useSideTap";
-import { TapIcon } from "@/components/icons/ToolIcons";
-import { ShuffleIcon, MemoIcon, BookmarkFillIcon, BookmarkLineIcon } from "@/components/icons/ToolIcons";
+import SideTapToggle from "@/components/SideTapToggle";
+import { OxQuizTour } from "@/components/tours";
 
 interface OxQuestion {
   id: string;
@@ -89,18 +85,12 @@ export default function OxQuizSolvePage() {
   const originalQuestionsRef = useRef<OxQuestion[] | null>(null);
   // 퀴즈 노트(나만 보는 메모, 저장 시 해당 문제가 책갈피에 추가됨). 끄면 버튼 숨김.
   const [noteEnabled, setNoteEnabled] = useState(true);
-  const [sideTapOn, setSideTapOn] = useSideTap();
   const [noteOpen, setNoteOpen] = useState(false);
   // 메모 시트가 열려 있을 때만 키보드 높이를 잰다(그만큼 시트를 띄운다).
   const noteOverlayRef = useRef<HTMLDivElement>(null);
   const noteKeyboardInset = useKeyboardInset(noteOpen, noteOverlayRef);
   const [noteText, setNoteText] = useState("");
   const [noteSaving, setNoteSaving] = useState(false);
-  // 메모 시트·문제 목록 서랍: 열릴 땐 스프링으로 올라오고, 닫을 땐 내려가며 사라진다(공용 모달과 같은 규칙).
-  const { leaving: noteLeaving, exit: noteExit, reset: noteReset } = useModalExit();
-  const { leaving: listLeaving, exit: listExit, reset: listReset } = useModalExit();
-  useBodyScrollLock(noteOpen);
-  useBodyScrollLock(showList);
   const [showNoteLossConfirm, setShowNoteLossConfirm] = useState(false);
   const [drawingByQuestion, setDrawingByQuestion] = useState<Map<string, string>>(new Map());
   const memoPadRef = useRef<MemoPadHandle>(null);
@@ -495,7 +485,7 @@ export default function OxQuizSolvePage() {
     const drawing = memoPadRef.current?.exportDrawing() ?? null;
     // 글도 그림도 없이 저장하면 의미 없는 책갈피만 생기므로 그냥 닫는다.
     if (!noteText.trim() && !drawing && !hadNote) {
-      noteExit(() => setNoteOpen(false));
+      setNoteOpen(false);
       return;
     }
     setNoteSaving(true);
@@ -526,14 +516,14 @@ export default function OxQuizSolvePage() {
         return next;
       });
       setBookmarkedQuestionIds((prev) => new Set(prev).add(currentQuestion.id));
-      noteExit(() => setNoteOpen(false));
+      setNoteOpen(false);
       showToast(trimmed || drawing ? "노트가 저장됐어요 · 책갈피에서 볼 수 있어요" : "노트를 비웠어요", 2200);
     } catch {
       showToast("노트 저장에 실패했어요");
     } finally {
       setNoteSaving(false);
     }
-  }, [currentQuestion, quiz, noteText, noteSaving, memoByQuestion, drawingByQuestion, showToast, noteExit]);
+  }, [currentQuestion, quiz, noteText, noteSaving, memoByQuestion, drawingByQuestion, showToast]);
 
   const handleAnswer = (selected: boolean) => {
     if (!currentQuestion || answers.has(currentQuestion.id) || navigating) return;
@@ -640,66 +630,6 @@ export default function OxQuizSolvePage() {
     currentQuestion?.section,
   ].filter(Boolean).join(" > ");
 
-  // 헤더 도구 — 양옆 탭 넘기기 · 문제 섞기 · 퀴즈 노트 · 책갈피(예전엔 떠다니는 툴박스 안에 있었다)
-  const toolItems: HeaderTool[] = [
-    {
-      key: "sidetap",
-      label: sideTapOn ? "양옆 탭 넘기기 끄기" : "양옆 탭 넘기기 켜기",
-      icon: <SideTapIcon on={sideTapOn} />,
-      active: sideTapOn,
-      tint: "#6f61ff", // 보라(요청) — 켜짐 링·아이콘 색
-      bg: sideTapOn ? "rgba(100,85,253,0.14)" : "rgba(107,118,132,0.12)",
-      onClick: () => {
-        const next = !sideTapOn;
-        setSideTapOn(next);
-        showToast(next ? "양옆 화면 탭으로 넘기기를 켰어요" : "양옆 화면 탭 넘기기를 껐어요 · 스와이프로 넘겨요", 2400);
-      },
-    },
-    ...(!bookmarkMode.enabled || (quiz?.questions.length ?? 0) > 1
-      ? [{
-          key: "shuffle",
-          label: shuffleOn ? "원래 순서로" : "문제 섞기",
-          icon: <ShuffleIcon size={24} />,
-          active: shuffleOn,
-          tint: "#e02939",
-          bg: "rgba(224,41,57,0.11)",
-          onClick: () => { if (answers.size > 0) setShowShuffleConfirm(true); else applyShuffleToggle(); },
-        }]
-      : []),
-    ...(noteEnabled
-      ? [{
-          key: "note",
-          label: "퀴즈 노트",
-          icon: <MemoIcon size={24} />,
-          bg: "rgba(255,195,58,0.28)",
-          active: !!currentQuestion && (memoByQuestion.has(currentQuestion.id) || drawingByQuestion.has(currentQuestion.id)),
-          tint: "#f2a100",
-          onClick: () => {
-            if (!currentQuestion) return;
-            setNoteText(memoByQuestion.get(currentQuestion.id) ?? "");
-            noteReset();
-            setNoteOpen(true);
-          },
-        }]
-      : []),
-    {
-      key: "bookmark",
-      label: isBookmarked ? "책갈피 해제" : "책갈피",
-      icon: isBookmarked ? <BookmarkFillIcon size={24} /> : <BookmarkLineIcon size={24} />,
-      active: isBookmarked,
-      tint: "#007ffa",
-      bg: isBookmarked ? "rgba(0,127,250,0.14)" : "rgba(107,118,132,0.12)",
-      onClick: () => {
-        if (!currentQuestion) return;
-        if (isBookmarked && (memoByQuestion.has(currentQuestion.id) || drawingByQuestion.has(currentQuestion.id))) {
-          setShowNoteLossConfirm(true);
-          return;
-        }
-        toggleBookmark();
-      },
-    },
-  ];
-
   return (
     <div className="flex flex-col bg-white" style={{ position: "fixed", top: 0, left: 0, right: 0, bottom: 0, maxWidth: 720, margin: "0 auto", overflow: "hidden" }}>
       {/* Header — 제목/타이머, 진행도·도구, 필터를 한 덩어리로 통합 */}
@@ -709,10 +639,12 @@ export default function OxQuizSolvePage() {
           paddingTop: "env(safe-area-inset-top, 0px)",
           background: "var(--c-bg-a92)",
           backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)",
+          borderBottom: "1px solid var(--c-bg-muted-8)",
+          boxShadow: "0 1px 12px rgba(15,23,42,0.04)",
         }}
       >
-        {/* 1행: 나가기 · 시간 · (도구: 양옆 탭 넘기기·섞기·노트·책갈피) · 목록 */}
-        <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 12px 6px" }}>
+        {/* 1행: 나가기 · 제목/소분류 · 타이머 · 목록 */}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px 6px" }}>
           <button
             type="button"
             aria-label="나가기"
@@ -724,31 +656,31 @@ export default function OxQuizSolvePage() {
               <polyline points="15 18 9 12 15 6" />
             </svg>
           </button>
-          <span className="oxh-time" aria-label="풀이 시간">
-            <QuizTimer startAt={startTime} paused={submitted} bare />
-          </span>
-          <div style={{ flex: 1, minWidth: 0 }} />
-          <div className="oxh-tools" data-tour="ox-toolbox">
-            {toolItems.map((t) => (
-              <button
-                key={t.key}
-                type="button"
-                aria-label={t.label}
-                title={t.label}
-                aria-pressed={t.active ? true : undefined}
-                onClick={t.onClick}
-                className={`oxh-tool press${t.active ? " is-on" : ""}`}
-                style={{ background: t.bg, ["--tint" as string]: t.tint } as React.CSSProperties}
-              >
-                {t.icon}
-              </button>
-            ))}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <p style={{
+              margin: 0, fontSize: 14.5, fontWeight: 700, color: "var(--c-text-b)", letterSpacing: "-0.3px",
+              overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+            }}>
+              {quiz.title}
+            </p>
+            <p style={{
+              margin: "1px 0 0", fontSize: 11.5, fontWeight: 600, color: "var(--c-text-4c)",
+              overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+            }}>
+              {[
+                quiz.category?.name,
+                currentQuestion?.section && currentQuestion.section.trim() !== quiz.title.trim()
+                  ? currentQuestion.section
+                  : null,
+              ].filter(Boolean).join(" · ")}
+            </p>
           </div>
+          <QuizTimer startAt={startTime} paused={submitted} />
           <button
             type="button"
             aria-label="문제 목록"
             data-tour="ox-list"
-            onClick={() => { listReset(); setShowList(true); }}
+            onClick={() => setShowList(true)}
             className="press"
             style={{ ...hIconBtn, background: "none", border: "none" }}
           >
@@ -760,13 +692,89 @@ export default function OxQuizSolvePage() {
           </button>
         </div>
 
-        {/* 2행: 전체/정답/오답 필터(가운데 정렬, 알약 배경 없이) */}
-        <div data-tour="ox-chips" style={{ display: "flex", justifyContent: "center", gap: 14, padding: "0 12px 8px" }}>
+        {/* 2행: 진행도(N/M) · 이전/다음 · 섞기/노트/책갈피 */}
+        <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "0 12px 8px" }}>
+          <button type="button" aria-label="이전 문제" onClick={goPrev} disabled={currentIndex === 0} className="press hit-44"
+            style={{ ...hRoundBtn, opacity: currentIndex === 0 ? 0.28 : 1 }}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--c-text-3b)" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+          </button>
+          <span style={{ fontSize: 14, fontWeight: 700, color: "var(--c-text-b)", letterSpacing: "-0.3px", fontVariantNumeric: "tabular-nums" }}>
+            {currentIndex + 1}
+            <span style={{ color: "var(--c-text-5)", fontWeight: 700 }}> / {filteredQuestions.length}</span>
+          </span>
+          <button type="button" aria-label="다음 문제" onClick={goNext} disabled={currentIndex >= filteredQuestions.length - 1} className="press hit-44"
+            style={{ ...hRoundBtn, opacity: currentIndex >= filteredQuestions.length - 1 ? 0.28 : 1 }}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--c-text-3b)" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="9 18 15 12 9 6" />
+            </svg>
+          </button>
+
+          <span data-tour="ox-toolbox" style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>
+            <SideTapToggle
+              onChange={(on) => showToast(on ? "양옆 화면 탭으로 넘기기를 켰어요" : "양옆 화면 탭 넘기기를 껐어요 · 화살표나 스와이프로 넘겨요", 2400)}
+            />
+            {(!bookmarkMode.enabled || (quiz?.questions.length ?? 0) > 1) && (
+              <button
+                type="button" aria-label="문제 순서 섞기"
+                onClick={() => { if (answers.size > 0) setShowShuffleConfirm(true); else applyShuffleToggle(); }}
+                className="press" style={hToolBtn(shuffleOn, "var(--c-brand)", "var(--c-brand-soft-3)")}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="16 3 21 3 21 8" />
+                  <line x1="4" y1="20" x2="21" y2="3" />
+                  <polyline points="21 16 21 21 16 21" />
+                  <line x1="15" y1="15" x2="21" y2="21" />
+                  <line x1="4" y1="4" x2="9" y2="9" />
+                </svg>
+              </button>
+            )}
+            {noteEnabled && (
+              <button
+                type="button" aria-label="퀴즈 노트"
+                onClick={() => {
+                  if (!currentQuestion) return;
+                  setNoteText(memoByQuestion.get(currentQuestion.id) ?? "");
+                  setNoteOpen(true);
+                }}
+                className="press"
+                style={hToolBtn(
+                  !!currentQuestion && (memoByQuestion.has(currentQuestion.id) || drawingByQuestion.has(currentQuestion.id)),
+                  "var(--c-warn-c)", "var(--c-warn-soft-3)"
+                )}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 20h9" />
+                  <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                </svg>
+              </button>
+            )}
+            <button
+              type="button" aria-label="책갈피"
+              onClick={() => {
+                if (!currentQuestion) return;
+                if (isBookmarked && (memoByQuestion.has(currentQuestion.id) || drawingByQuestion.has(currentQuestion.id))) {
+                  setShowNoteLossConfirm(true);
+                  return;
+                }
+                toggleBookmark();
+              }}
+              className="press" style={hToolBtn(isBookmarked, "var(--c-brand)", "var(--c-brand-soft-3)")}
+            >
+              <svg width="16" height="16" viewBox="0 0 30 30" fill={isBookmarked ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path d="M7.33325 7.63221C7.33325 6.73104 8.00454 6 8.83325 6H20.8333C21.6614 6 22.3333 6.73046 22.3333 7.63221V22.9103C22.3333 23.7481 21.4997 24.2713 20.8333 23.8526L15.5835 20.5546C15.1193 20.2631 14.5478 20.2631 14.0835 20.5546L8.83379 23.8526C8.1673 24.2713 7.33379 23.7481 7.33379 22.9103L7.33325 7.63221Z" />
+              </svg>
+            </button>
+          </span>
+        </div>
+
+        {/* 3행: 필터 칩 */}
+        <div data-tour="ox-chips" style={{ display: "flex", gap: 6, padding: "0 12px 10px" }}>
           {[
-            // 칩 색은 테두리가 아니라 이모지 색에서 가져온다: 행성=보라, 정답(웃는 얼굴)=노랑, 오답(꼬깔)=빨강.
-          { key: "all" as TabFilter, label: "전체", icon: "/icons/emoji-all-planet.svg", count: answers.size, tint: "#6f61ff", onBg: "rgba(100,85,253,0.16)", offBg: "rgba(100,85,253,0.07)" },
-          { key: "correct" as TabFilter, label: "정답", icon: "/icons/emoji-correct.svg", count: Array.from(answers.values()).filter(a => a.isCorrect).length, tint: "#c98a00", onBg: "rgba(255,200,77,0.32)", offBg: "rgba(255,200,77,0.14)" },
-          { key: "wrong" as TabFilter, label: "오답", icon: "/icons/emoji-wrong-cone.svg", count: Array.from(answers.values()).filter(a => !a.isCorrect).length, tint: "#ee4a58", onBg: "rgba(237,68,82,0.15)", offBg: "rgba(237,68,82,0.07)" },
+            { key: "all" as TabFilter, label: "전체", icon: "/icons/emoji-solved.svg", count: answers.size, tint: "var(--c-text-2)", bg: "var(--c-bg-muted-6)" },
+            { key: "correct" as TabFilter, label: "맞은 문제", icon: "/icons/emoji-correct.svg", count: Array.from(answers.values()).filter(a => a.isCorrect).length, tint: "var(--c-brand-deep)", bg: "var(--c-brand-soft-6)" },
+            { key: "wrong" as TabFilter, label: "틀린 문제", icon: "/icons/emoji-wrong.svg", count: Array.from(answers.values()).filter(a => !a.isCorrect).length, tint: "var(--c-danger-l)", bg: "var(--c-danger-soft-5)" },
           ].map((tab) => {
             const on = tabFilter === tab.key;
             return (
@@ -776,13 +784,12 @@ export default function OxQuizSolvePage() {
                 onClick={() => setTabFilter(tab.key)}
                 className="press"
                 style={{
-                  // 알약(배경) 없이 아이콘·글자만 — 선택은 글자색과 굵기로 드러낸다
                   display: "inline-flex", alignItems: "center", gap: 5,
-                  height: 40, padding: "0 10px", cursor: "pointer",
-                  border: "none",
-                  background: "none",
+                  height: 30, padding: "0 11px 0 8px", borderRadius: 999, cursor: "pointer",
+                  border: `1px solid ${on ? "transparent" : "var(--c-bg-muted-8)"}`,
+                  background: on ? tab.bg : "var(--c-bg)",
                   color: on ? tab.tint : "var(--c-text-4b)",
-                  fontSize: 14, fontWeight: 700, letterSpacing: "-0.3px",
+                  fontSize: 12.5, fontWeight: 700, letterSpacing: "-0.2px",
                   transition: "background 0.16s ease, color 0.16s ease, opacity 0.16s ease",
                 }}
               >
@@ -790,19 +797,30 @@ export default function OxQuizSolvePage() {
                 <img
                   src={tab.icon}
                   alt=""
-                  style={{ width: 24, height: 24, display: "block", opacity: on ? 1 : 0.7, transition: "opacity 0.16s ease" }}
+                  style={{ width: 18, height: 18, display: "block", opacity: on ? 1 : 0.45, transition: "opacity 0.16s ease" }}
                 />
                 {tab.label}
-                <span style={{ fontSize: 14, fontWeight: 700, opacity: on ? 0.85 : 0.7, fontVariantNumeric: "tabular-nums" }}>
+                <span style={{ fontSize: 11.5, fontWeight: 700, opacity: on ? 0.85 : 0.7, fontVariantNumeric: "tabular-nums" }}>
                   {tab.count}
                 </span>
               </button>
             );
           })}
         </div>
-      </header>
 
-      {/* 처음 들어왔을 때 한 번: 어둡게 깔고 짚어 주는 사용 안내(스와이프 안내가 닫힌 뒤에 뜬다) */}
+        {/* 진행 게이지 */}
+        <div style={{ height: 3, background: "var(--c-bg-muted-4)" }}>
+          <div
+            style={{
+              height: "100%",
+              width: `${quiz.questions.length > 0 ? Math.min(100, (answers.size / quiz.questions.length) * 100) : 0}%`,
+              background: "linear-gradient(90deg, #7DC4FF, #3787FF)",
+              borderTopRightRadius: 3, borderBottomRightRadius: 3,
+              transition: "width 0.35s cubic-bezier(0.22, 1, 0.36, 1)",
+            }}
+          />
+        </div>
+      </header>
       <OxQuizTour />
 
       <SideTapNavigation
@@ -825,23 +843,16 @@ export default function OxQuizSolvePage() {
             {/* Question text + tap zones below */}
             <div className="mb-8 flex-1" style={{ display: "flex", flexDirection: "column" }}>
               <div data-tour="ox-question" style={{ position: "relative", zIndex: 10 }}>
-                {/* 소제목(분류 · 소단원)은 태그가 아니라 글자로 풀어서 지문 위에 둔다 */}
-                {(() => {
-                  const sub = [
-                    quiz.category?.name,
-                    currentQuestion.section && currentQuestion.section.trim() !== quiz.title.trim() ? currentQuestion.section : null,
-                  ].filter(Boolean).join(" · ");
-                  return sub ? (
-                    <p style={{ margin: "0 0 10px", display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, fontSize: 16, fontWeight: 500, color: "var(--c-text-4c)", letterSpacing: "-0.3px", lineHeight: 1.45 }}>
-                      <span style={{ minWidth: 0 }}>{sub}</span>
-                      {/* 지금 몇 번째 페이지인지(전체 중) */}
-                      <span style={{ flexShrink: 0, fontVariantNumeric: "tabular-nums" }}>
-                        {currentIndex + 1} / {filteredQuestions.length}
-                      </span>
-                    </p>
-                  ) : null;
-                })()}
                 <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginBottom: 10 }}>
+                  {currentQuestion.section && currentQuestion.section.trim() !== quiz.title.trim() && (
+                    <span style={{
+                      display: "inline-flex",
+                      fontSize: 12, fontWeight: 700, color: "var(--c-brand)",
+                      background: "var(--c-brand-soft-2)", borderRadius: 6, padding: "3px 10px",
+                    }}>
+                      {currentQuestion.section}
+                    </span>
+                  )}
                   {currentQuestion.examYearMonth && (
                     <span style={{
                       display: "inline-flex",
@@ -991,31 +1002,47 @@ export default function OxQuizSolvePage() {
             </>
             )}
 
-            {/* 정답/오답 + 해설 — 카드가 톡 튀어나오고 해설 문단이 한 줄씩 떠오른다 */}
+            {/* Result + Explanation + Next */}
             {answered && (
-              <div className="oxr" key={currentQuestion.id}>
-                <div className={`oxr-badge ${answered.isCorrect ? "is-ok" : "is-no"}`}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={answered.isCorrect ? "/icons/emoji-correct.svg" : "/icons/emoji-wrong-cone.svg"} alt="" />
-                  <div style={{ minWidth: 0 }}>
-                    <p className="oxr-title">{answered.isCorrect ? "정답이에요!" : "아쉬워요, 오답이에요"}</p>
-                    <p className="oxr-sub">
-                      정답은 {currentQuestion.thinker ? currentQuestion.thinker.answer : currentQuestion.answer ? "O (그렇다)" : "X (아니다)"}예요
-                    </p>
-                  </div>
-                </div>
+              <div style={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 12,
+                marginTop: 24,
+                position: "relative",
+                zIndex: 10,
+                animation: "resultFadeUp 0.4s cubic-bezier(0.16, 1, 0.3, 1)",
+              }}>
+                <p style={{
+                  fontSize: 28,
+                  fontWeight: 700,
+                  color: answered.isCorrect ? "var(--c-brand)" : "var(--c-danger-b)",
+                }}>
+                  {answered.isCorrect ? "정답" : "오답"}
+                </p>
                 {currentQuestion.explanation && (
-                  <div className="oxr-card">
-                    <p className="oxr-label">해설</p>
-                    <div className="oxr-text">
-                      {currentQuestion.explanation.split(/\n+/).filter((l) => l.trim()).map((line, i) => (
-                        <p key={i} style={{ ["--i" as string]: i } as React.CSSProperties}>{line}</p>
-                      ))}
-                    </div>
+                  <div style={{
+                    width: "100%",
+                    padding: "14px 16px",
+                    borderRadius: 12,
+                    backgroundColor: "var(--c-bg-soft)",
+                    marginTop: 4,
+                  }}>
+                    <p style={{ fontSize: 15.5, color: "var(--c-text-2d)", lineHeight: 1.65 }}>
+                      {currentQuestion.explanation}
+                    </p>
                   </div>
                 )}
               </div>
             )}
+
+            <style>{`
+              @keyframes resultFadeUp {
+                from { opacity: 0; transform: translateY(20px) scale(0.9); }
+                to { opacity: 1; transform: translateY(0) scale(1); }
+              }
+            `}</style>
           </>
         ) : (
           <div className="flex flex-1 items-center justify-center">
@@ -1030,96 +1057,172 @@ export default function OxQuizSolvePage() {
         )}
       </div>
 
-      {/* 문제 목록 서랍 — 풀이 진행 링 + 정답/오답/남음 + 번호 격자(상태별 색). 열릴 때 번호가 차례로 톡톡 튀어나온다. */}
-      {showList && (() => {
-        const total = quiz.questions.length;
-        const okCount = Array.from(answers.values()).filter((a) => a.isCorrect).length;
-        const noCount = answers.size - okCount;
-        const pct = total > 0 ? Math.round((answers.size / total) * 100) : 0;
-        const closeList = (after?: () => void) => listExit(() => { setShowList(false); after?.(); });
-        return (
-          <div className={`mdl-root ql-root${listLeaving ? " is-leaving" : ""}`}>
-            <div className="mdl-dim" onClick={() => closeList()} />
-            <aside className="ql-drawer" role="dialog" aria-label="문제 목록">
-              <div className="ql-head">
-                <h3 className="ql-title">문제 목록</h3>
-                <button type="button" className="qn-close" aria-label="닫기" onClick={() => closeList()}>
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
-                    <line x1="6" y1="6" x2="18" y2="18" />
+      {/* Question List Drawer */}
+      {showList && (
+        <div style={{ position: "fixed", inset: 0, zIndex: 200 }}>
+          <div
+            style={{ position: "absolute", inset: 0, backgroundColor: "rgba(0,0,0,0.4)" }}
+            onClick={() => setShowList(false)}
+          />
+          <div style={{
+            position: "absolute",
+            right: 0,
+            top: 0,
+            bottom: 0,
+            width: "80%",
+            maxWidth: 320,
+            backgroundColor: "var(--c-bg)",
+            overflowY: "auto",
+            animation: "slideInRight 0.25s ease",
+            boxShadow: "-4px 0 24px rgba(0,0,0,0.1)",
+          }}>
+            {/* Drawer Header */}
+            <div style={{ padding: "calc(16px + env(safe-area-inset-top, 0px)) 16px 12px", borderBottom: "1px solid var(--c-bg-muted)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                <h3 style={{ fontSize: 16, fontWeight: 700 }}>문제 목록</h3>
+                <button type="button" onClick={() => setShowList(false)} style={{ background: "none", border: "none" }}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--c-text-c)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
                   </svg>
                 </button>
               </div>
-              <div className="ql-sum">
-                <div className="ql-ring" aria-label={`${total}문제 중 ${answers.size}문제 풀이`}>
-                  <svg width="72" height="72" viewBox="0 0 72 72" fill="none">
-                    <circle className="ql-ring-bg" cx="36" cy="36" r="30" strokeWidth="8" />
-                    <circle className="ql-ring-fg" cx="36" cy="36" r="30" strokeWidth="8" style={{ ["--p" as string]: pct } as React.CSSProperties} />
-                  </svg>
-                  <span className="ql-ring-num">{pct}%<small>{answers.size}/{total}</small></span>
-                </div>
-                <div className="ql-stats">
-                  <span className="ql-stat"><img src="/icons/emoji-correct.svg" alt="" />정답<b>{okCount}</b></span>
-                  <span className="ql-stat"><img src="/icons/emoji-wrong-cone.svg" alt="" />오답<b>{noCount}</b></span>
-                  <span className="ql-stat"><img src="/icons/emoji-all-planet.svg" alt="" />남음<b>{total - answers.size}</b></span>
-                </div>
-              </div>
-              <div className="ql-scroll" ref={listScrollRef}>
-                {(() => {
-                  // 섹션별로 묶어 번호 격자를 만든다(셔플 중엔 섹션이 뒤섞이므로 한 덩어리).
-                  const groups: { section?: string; items: { q: (typeof filteredQuestions)[number]; fIdx: number }[] }[] = [];
-                  filteredQuestions.forEach((q, fIdx) => {
-                    const sec = shuffleOn ? undefined : q.section || undefined;
-                    const last = groups[groups.length - 1];
-                    if (last && last.section === sec) last.items.push({ q, fIdx });
-                    else groups.push({ section: sec, items: [{ q, fIdx }] });
-                  });
-                  return groups.map((grp, gi) => (
-                    <div key={gi}>
-                      {grp.section && <p className="ql-sec">{grp.section}<small>{grp.items.length}문항</small></p>}
-                      <div className="ql-grid">
-                        {grp.items.map(({ q, fIdx }) => {
-                          const ans = answers.get(q.id);
-                          return (
-                            <button
-                              key={q.id}
-                              type="button"
-                              data-active={currentIndex === fIdx}
-                              aria-label={`${q.order}번 문제`}
-                              onClick={() => { setCurrentIndex(fIdx); closeList(); }}
-                              className={`ql-cell${ans ? (ans.isCorrect ? " is-ok" : " is-no") : ""}${currentIndex === fIdx ? " is-cur" : ""}`}
-                              style={{ ["--i" as string]: fIdx } as React.CSSProperties}
-                            >
-                              {q.order}
-                            </button>
-                          );
-                        })}
+              <button
+                type="button"
+                onClick={() => { setShowList(false); router.push("/ox-quiz-intro"); }}
+                className="press"
+                style={{
+                  width: "100%",
+                  height: 40,
+                  borderRadius: 10,
+                  backgroundColor: "var(--c-brand-soft-5)",
+                  border: "none",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  color: "var(--c-brand)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 6,
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--c-brand)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="15 18 9 12 15 6" />
+                </svg>
+                다른 문제 풀러가기
+              </button>
+            </div>
+            <div ref={listScrollRef} style={{ padding: 8 }}>
+              {filteredQuestions.map((q, fIdx) => {
+                const idx = quiz.questions.findIndex((qq) => qq.id === q.id);
+                const ans = answers.get(q.id);
+                const status = ans ? (ans.isCorrect ? "correct" : "wrong") : "unanswered";
+                const prevSection = fIdx > 0 ? filteredQuestions[fIdx - 1].section : undefined;
+                // 셔플 중엔 섹션이 뒤섞여 헤더가 줄마다 반복되므로 숨긴다.
+                const showSectionHeader = !shuffleOn && !!q.section && q.section !== prevSection;
+                const sectionTotal = q.section
+                  ? filteredQuestions.filter((x) => x.section === q.section).length
+                  : 0;
+                return (
+                  <div key={q.id}>
+                    {showSectionHeader && (
+                      <div style={{
+                        display: "flex", alignItems: "center", gap: 8,
+                        padding: "10px 12px 4px", marginTop: fIdx === 0 ? 0 : 8,
+                      }}>
+                        <span style={{
+                          fontSize: 12, fontWeight: 700, color: "var(--c-brand)",
+                          background: "var(--c-brand-soft-2)", borderRadius: 6, padding: "3px 10px",
+                        }}>
+                          {q.section}
+                        </span>
+                        <span style={{ fontSize: 11, color: "var(--c-text-4c)" }}>{sectionTotal}문항</span>
                       </div>
-                    </div>
-                  ));
-                })()}
-              </div>
-              <div className="ql-foot">
-                <button type="button" className="ql-link" onClick={() => closeList(() => router.push("/ox-quiz-intro"))}>
-                  다른 문제 풀러가기
-                </button>
-                {/* 노트 기능 켜기/끄기(끈 상태에서 되돌릴 수 있는 유일한 자리) */}
-                <button
-                  type="button"
-                  className="ql-note"
-                  onClick={() => {
-                    const next = !noteEnabled;
-                    setNoteEnabled(next);
-                    try { localStorage.setItem("quiz_note_off", next ? "0" : "1"); } catch {}
-                  }}
-                >
-                  {noteEnabled ? "퀴즈 노트 기능 끄기" : "퀴즈 노트 기능 켜기"}
-                </button>
-              </div>
-            </aside>
+                    )}
+                    <button
+                      type="button"
+                      data-active={currentIndex === fIdx}
+                      onClick={() => { setCurrentIndex(fIdx); setShowList(false); }}
+                      className="press"
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 12,
+                        width: "100%",
+                        padding: "12px",
+                        background: currentIndex === fIdx ? "var(--c-brand-soft-5)" : "none",
+                        border: "none",
+                        borderRadius: 10,
+                        textAlign: "left",
+                      }}
+                    >
+                      <span style={{
+                        width: 28,
+                        height: 28,
+                        borderRadius: "50%",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: "#fff",
+                        backgroundColor: status === "correct" ? "var(--c-brand)" : status === "wrong" ? "var(--c-danger-b)" : "var(--c-border-strong)",
+                        flexShrink: 0,
+                      }}>
+                        {q.order}
+                      </span>
+                      <span style={{ fontSize: 13, color: "var(--c-text-c)", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {q.question}
+                      </span>
+                      {ans && (
+                        <span style={{ fontSize: 12, color: ans.selected ? "var(--c-brand)" : "var(--c-danger-b)", fontWeight: 600, flexShrink: 0 }}>
+                          {ans.selected ? "O" : "X"}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Drawer Footer */}
+            <div style={{
+              padding: "12px 16px",
+              borderTop: "1px solid var(--c-bg-muted)",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              fontSize: 13,
+              color: "var(--c-text-4c)",
+            }}>
+              <span>풀은 문제 {answers.size}/{quiz.questions.length}</span>
+              <span style={{ color: "var(--c-brand)", fontWeight: 600 }}>
+                정답률 {answers.size > 0 ? Math.round(Array.from(answers.values()).filter(a => a.isCorrect).length / answers.size * 100) : 0}%
+              </span>
+            </div>
+            {/* 노트 기능 켜기/끄기(끈 상태에서 되돌릴 수 있는 유일한 자리) */}
+            <div style={{ padding: "10px 16px 16px", borderTop: "1px solid var(--c-bg-muted)" }}>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !noteEnabled;
+                  setNoteEnabled(next);
+                  try { localStorage.setItem("quiz_note_off", next ? "0" : "1"); } catch {}
+                }}
+                style={{ background: "none", border: "none", fontSize: 13, fontWeight: 700, color: "var(--c-text-3)", cursor: "pointer", padding: 0 }}
+              >
+                {noteEnabled ? "퀴즈 노트 기능 끄기" : "퀴즈 노트 기능 켜기"}
+              </button>
+            </div>
           </div>
-        );
-      })()}
+          <style>{`
+            @keyframes slideInRight {
+              from { transform: translateX(100%); }
+              to { transform: translateX(0); }
+            }
+          `}</style>
+        </div>
+      )}
 
       {/* 첫 진입 조작 가이드 — 좌/우 영역을 실제로 갈라 보여준다.
           예전엔 화면 전체를 균일하게 덮고 가운데 손 아이콘만 흔들어서
@@ -1127,7 +1230,6 @@ export default function OxQuizSolvePage() {
           이제 두 반쪽을 다른 톤으로 딤 처리하고 각 반쪽 한가운데에 큰 화살표+라벨을 둔다. */}
       {showSwipeGuide && !pendingProgress && (
         <div
-          data-gate="swipe-guide"
           onClick={() => setShowSwipeGuide(false)}
           role="button"
           aria-label="가이드 닫기"
@@ -1260,42 +1362,44 @@ export default function OxQuizSolvePage() {
 
       {/* 퀴즈 노트 시트: 내 사고과정/연결 지식 메모(나만 보임, 저장 시 책갈피 추가) */}
       {noteOpen && currentQuestion && (
+        // inset 단축은 구형 안드로이드 WebView 가 모른다 → top/right/bottom/left 로 쓴다.
         // paddingBottom: 키보드가 덮은 높이. 이만큼 비워야 시트가 키보드 위로 올라온다.
-        <div
-          ref={noteOverlayRef}
-          className={`mdl-root is-sheet${noteLeaving ? " is-leaving" : ""}`}
-          style={{ zIndex: 320, paddingBottom: noteKeyboardInset }}
-        >
-          <div className="mdl-dim" onClick={() => noteExit(() => setNoteOpen(false))} />
-          <div className="mdl-sheet qn-sheet" role="dialog" aria-label="퀴즈 노트" style={noteKeyboardInset > 0 ? { maxHeight: "100%" } : undefined}>
-            <span className="mdl-handle" aria-hidden="true" />
-            <div className="qn-head">
-              <span className="qn-ico"><MemoIcon size={28} /></span>
-              <div style={{ minWidth: 0 }}>
-                <p className="qn-title">퀴즈 노트</p>
-                <p className="qn-sub">나만 볼 수 있어요 · 저장하면 책갈피에 담겨요</p>
-              </div>
-              <button type="button" className="qn-close" aria-label="닫기" onClick={() => noteExit(() => setNoteOpen(false))}>
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
-                  <line x1="6" y1="6" x2="18" y2="18" />
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                </svg>
-              </button>
-            </div>
-            <div className="mdl-scroll qn-body">
-              <QuizMemoPad
-                ref={memoPadRef}
-                text={noteText}
-                onTextChange={setNoteText}
-                initialDrawing={drawingByQuestion.get(currentQuestion.id) ?? null}
-                placeholder={"떠오르는 생각을 적어 보세요"}
-              />
-            </div>
-            <div className="qn-foot">
-              <button type="button" className="mdl-btn is-sub" onClick={() => noteExit(() => setNoteOpen(false))}>
+        <div ref={noteOverlayRef} style={{
+          position: "fixed", top: 0, right: 0, bottom: 0, left: 0, zIndex: 320,
+          display: "flex", alignItems: "flex-end", justifyContent: "center",
+          paddingBottom: noteKeyboardInset, boxSizing: "border-box",
+        }}>
+          <div style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, background: "rgba(15,23,42,0.5)" }} onClick={() => setNoteOpen(false)} />
+          <div style={{
+            position: "relative", width: "100%", maxWidth: 720, background: "var(--c-bg)",
+            borderRadius: "20px 20px 0 0",
+            padding: noteKeyboardInset > 0
+              ? "18px 18px 16px"
+              : "18px 18px calc(16px + env(safe-area-inset-bottom, 0px))",
+            boxSizing: "border-box",
+            // 남는 높이가 모자라면(작은 화면 + 키보드) 시트 안에서 스크롤되게 — 예전엔 스크롤이
+            // 아예 없어서 가려진 메모지를 끌어올릴 방법이 없었다.
+            maxHeight: "100%", overflowY: "auto",
+            WebkitOverflowScrolling: "touch", overscrollBehavior: "contain",
+            boxShadow: "0 -12px 40px rgba(0,0,0,0.18)",
+          }}>
+            <QuizMemoPad
+              ref={memoPadRef}
+              text={noteText}
+              onTextChange={setNoteText}
+              initialDrawing={drawingByQuestion.get(currentQuestion.id) ?? null}
+              placeholder={"메모..."}
+            />
+            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+              <button type="button" onClick={() => setNoteOpen(false)} style={{ flex: 1, height: 46, borderRadius: 12, border: "1px solid var(--c-border)", background: "var(--c-bg)", color: "var(--c-text-2d)", fontSize: 15, fontWeight: 700, cursor: "pointer" }}>
                 닫기
               </button>
-              <button type="button" className="mdl-btn is-main" onClick={saveNote} disabled={noteSaving}>
+              <button
+                type="button"
+                onClick={saveNote}
+                disabled={noteSaving}
+                style={{ flex: 2, height: 46, borderRadius: 12, border: "none", background: "var(--c-brand)", color: "#fff", fontSize: 15, fontWeight: 700, cursor: noteSaving ? "default" : "pointer", opacity: noteSaving ? 0.6 : 1 }}
+              >
                 {noteSaving ? "저장 중..." : "저장"}
               </button>
             </div>
@@ -1391,18 +1495,6 @@ export default function OxQuizSolvePage() {
 }
 
 // 헤더 공용 스타일
-interface HeaderTool {
-  key: string;
-  label: string;
-  icon: React.ReactNode;
-  active?: boolean;
-  /** 켜졌을 때 링 색(아이콘 대표색) */
-  tint?: string;
-  /** 아이콘 동그라미 배경 */
-  bg?: string;
-  onClick: () => void;
-}
-
 const hIconBtn: React.CSSProperties = {
   display: "flex", alignItems: "center", justifyContent: "center",
   width: 34, height: 34, flexShrink: 0, cursor: "pointer", padding: 0,
@@ -1427,21 +1519,6 @@ function shuffleArray<T>(src: T[]): T[] {
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
-}
-
-// 양옆 탭 아이콘(손가락) — 꺼짐일 땐 빗금
-function SideTapIcon({ on }: { on: boolean }) {
-  return (
-    <span style={{ position: "relative", display: "inline-flex" }}>
-      <TapIcon size={24} color={on ? "#6f61ff" : "#8b95a1"} />
-      {!on && (
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ position: "absolute", left: 0, top: 0 }}>
-          <line x1="4" y1="3" x2="20" y2="21" stroke="rgba(255,255,255,0.9)" strokeWidth="5" />
-          <line x1="4" y1="3" x2="20" y2="21" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-        </svg>
-      )}
-    </span>
-  );
 }
 
 function hToolBtn(active: boolean, tint: string, bg: string): React.CSSProperties {

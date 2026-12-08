@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ClockIcon } from "@/components/icons/ToolIcons";
 
 // 퀴즈 경과 시간. 자체 틱으로 이 부분만 리렌더되므로 문제 화면 전체가 초당 리렌더되지 않는다.
 // 벽시계(startAt) 기준이라 앱을 백그라운드로 보냈다 와도 정확하다.
@@ -12,7 +11,7 @@ function fmt(sec: number) {
   return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-export default function QuizTimer({ startAt, paused = false, bare = false }: { startAt: number; paused?: boolean; /** 배경·높이 없이 글자만(툴박스 안에 넣을 때) */ bare?: boolean }) {
+export default function QuizTimer({ startAt, paused = false }: { startAt: number; paused?: boolean }) {
   const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
@@ -32,19 +31,23 @@ export default function QuizTimer({ startAt, paused = false, bare = false }: { s
         display: "inline-flex",
         alignItems: "center",
         gap: 6,
-        height: bare ? "auto" : 30,
-        padding: bare ? 0 : "0 11px 0 9px",
+        height: 30,
+        padding: "0 11px 0 9px",
         borderRadius: 999,
-        background: bare ? "transparent" : "var(--c-bg-soft-13)",
+        background: "var(--c-bg-soft-13)",
         color: "var(--c-text-2)",
-        fontSize: 14,
+        fontSize: 13.5,
         fontWeight: 700,
         fontVariantNumeric: "tabular-nums",
         letterSpacing: "-0.2px",
         flexShrink: 0,
       }}
     >
-      <span style={{ display: "inline-flex", color: "var(--c-text-4b)" }}><ClockIcon size={16} /></span>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--c-text-4b)" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+        <circle cx="12" cy="13" r="8" />
+        <path d="M12 9v4l2.5 1.5" />
+        <path d="M9 2h6" />
+      </svg>
       {fmt(elapsed)}
     </span>
   );
