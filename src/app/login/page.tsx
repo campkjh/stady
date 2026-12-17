@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 
 declare global {
   interface Window {
@@ -20,7 +19,6 @@ declare global {
 }
 
 export default function LoginPage() {
-  const router = useRouter();
   // 초기값부터 iOS/Android 네이티브 앱 체크 (깜빡임 방지)
   const [isNativeApp] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -244,29 +242,6 @@ export default function LoginPage() {
           Apple로 시작하기
         </button>
       </div>
-
-      {/* Test Login (dev only) */}
-      <button
-        type="button"
-        onClick={async () => {
-          await fetch("/api/auth/login", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email: "user@stady.com", password: "user1234" }),
-          });
-          router.push("/");
-        }}
-        style={{
-          marginTop: 32,
-          background: "none",
-          border: "none",
-          fontSize: 13,
-          color: "var(--c-text-4c)",
-          textDecoration: "underline",
-        }}
-      >
-        테스트 계정으로 로그인
-      </button>
     </div>
   );
 }
