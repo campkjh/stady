@@ -231,3 +231,34 @@ export class GoogleNotConfiguredError extends Error {
     this.name = "GoogleNotConfiguredError";
   }
 }
+
+/**
+ * 최근 환불·취소(void)된 구독 구매의 purchaseToken 목록 (Voided Purchases API, type=1 = 구독 포함).
+ * RTDN 을 놓쳐도 환불을 잡아내기 위한 보조 경로. 최근 `days`일(최대 30일)만 조회한다.
+ */
+export async function listVoidedGoogleSubscriptionTokens(days = 30): Promise<Set<string>> {
+  if (!googleConfigured()) throw new GoogleNotConfiguredError();
+  const token = await getGoogleAccessToken();
+  const pkg = process.env.GOOGLE_PLAY_PACKAGE_NAME!;
+  const startTime = Date.now() - Math.min(days, 30) * 24 * 60 * 60 * 1000;
+  const tokens = new Set<string>();
+  let pageToken: string | undefined;
+  for (let page = 0; page < 10; page++) {
+    const params = new URLSearchParams({ type: "1", startTime: String(startTime), maxResults: "1000" });
+    if (pageToken) params.set("token", pageToken);
+    const res = await fetch(`${ANDROIDPUBLISHER}/applications/${pkg}/purchases/voidedpurchases?${params}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      throw new Error(`Google API ${res.status}: ${await res.text().catch(() => "")}`);
+    }
+    const data = (await res.json()) as {
+      voidedPurchases?: { purchaseToken?: string }[];
+      tokenPagination?: { nextPageToken?: string };
+    };
+    for (const v of data.voidedPurchases ?? []) if (v.purchaseToken) tokens.add(v.purchaseToken);
+    pageToken = data.tokenPagination?.nextPageToken;
+    if (!pageToken) break;
+  }
+  return tokens;
+}
