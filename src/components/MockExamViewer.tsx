@@ -1395,6 +1395,10 @@ export default function MockExamViewer({ exam, pdf }: { exam: Exam; /** 원본 P
            → 시험지가 로드돼도 흰 화면(갤럭시탭 앱 신고). 인라인 스타일은 폴백을 못 쓰므로 클래스로. */
         .mock-viewer-root { height: 100vh; }
         @supports (height: 100dvh) { .mock-viewer-root { height: 100dvh; } }
+        /* 안드로이드 앱 WebView 는 vh/dvh 가 아예 0px 로 계산된다(2026-12 실기기 확인: 크롬은 755px, 앱은 0px).
+           그러면 뷰어 높이가 0 이 되어 시험지가 통째로 안 보인다(폰·갤럭시탭 앱 신고).
+           뷰어는 원래 화면 전체를 쓰므로 vh 에 기대지 않고 화면에 고정해 높이를 확보한다. */
+        .mock-viewer-root { position: fixed; inset: 0; height: auto; }
         /* 뷰어 전용 테마 변수(라이트 = 원래 값 그대로). 다크는 어두운 팝오버/카드가 배경과 붙지 않게 테두리·진한 그림자,
            색상 스와치는 흰색 알파 링. */
         .mock-viewer-root {
