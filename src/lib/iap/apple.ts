@@ -1,6 +1,7 @@
 import { createPrivateKey, sign as cryptoSign } from "crypto";
 import { planForProductId } from "./plans";
 import type { SubStatus, VerifiedSubscription } from "./types";
+import { AppleJwsError, verifyAppleJws } from "./appleJws";
 
 // Server-side Apple receipt verification via the App Store Server API.
 // We authenticate with an App Store Connect API key (ES256, signed with Node's
@@ -357,7 +358,7 @@ interface AppleNotificationPayload {
 }
 
 /**
- * Decode an App Store Server Notification V2 (`signedPayload`) into a
+ * Verify and decode an App Store Server Notification V2 (`signedPayload`) into a
  * VerifiedSubscription we can upsert. Returns the notification type too so the
  * caller can log/branch. Refund/revoke notifications map to REFUNDED.
  */
@@ -366,7 +367,13 @@ export async function verifyAppleNotification(signedPayload: string): Promise<{
   subtype?: string;
   verified: VerifiedSubscription | null;
 }> {
-  const payload = decodeJwsPayload<AppleNotificationPayload>(signedPayload);
+  // 알림 주소는 누구나 POST 할 수 있다 — Apple 인증서 체인·서명을 검증한 뒤에만 믿는다.
+  // (안에 든 signedTransactionInfo/signedRenewalInfo 는 이 서명 범위 안이라 따로 검증하지 않아도 된다.)
+  const payload = verifyAppleJws<AppleNotificationPayload>(signedPayload);
+  const expectedBundle = appleBundleId();
+  if (expectedBundle && payload.data?.bundleId && payload.data.bundleId !== expectedBundle) {
+    throw new AppleJwsError(`다른 앱의 알림입니다: ${payload.data.bundleId}`);
+  }
   const info = payload.data?.signedTransactionInfo
     ? decodeJwsPayload<AppleTransactionInfo>(payload.data.signedTransactionInfo)
     : null;

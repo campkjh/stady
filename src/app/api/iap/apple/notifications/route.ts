@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyAppleNotification } from "@/lib/iap/apple";
+import { AppleJwsError } from "@/lib/iap/appleJws";
 import { upsertVerifiedSubscription } from "@/lib/iap/entitlements";
 
 export const runtime = "nodejs";
@@ -26,6 +27,12 @@ export async function POST(request: NextRequest) {
     }
     return NextResponse.json({ ok: true });
   } catch (error) {
+    if (error instanceof AppleJwsError) {
+      // 서명 검증 실패 = 위조이거나 우리 검증 쪽 문제. 4xx 로 돌려 Apple 이 재시도하게 두고
+      // (진짜 Apple 알림이면 고친 뒤 재전송분으로 복구된다) 상태는 절대 바꾸지 않는다.
+      console.warn("apple notification rejected:", error.message);
+      return NextResponse.json({ error: "invalid signature" }, { status: 400 });
+    }
     console.error("apple notification error:", error);
     // Still 2xx: a malformed message will only be retried uselessly otherwise.
     return NextResponse.json({ ok: true });
