@@ -111,6 +111,7 @@ interface GoogleLineItem {
   productId?: string;
   expiryTime?: string; // RFC3339
   autoRenewingPlan?: { autoRenewEnabled?: boolean };
+  latestSuccessfulOrderId?: string;
 }
 interface GoogleSubscriptionV2 {
   subscriptionState?: string;
@@ -176,13 +177,44 @@ export async function verifyGooglePurchase(input: {
     productId,
     originalId: input.purchaseToken,
     latestTransactionId: sub.latestOrderId ?? null,
-    status: mapGoogleState(sub.subscriptionState, autoRenew),
+    // 환불된 주문은 구글이 구독을 '해지됨(기간 끝까지 이용)'으로만 두는 경우가 있다
+    // (Play Console 에서 환불하면서 '자격 철회'를 안 한 경우). 그래도 돈을 돌려준 결제로는
+    // 이용을 막아야 하므로 주문 상태를 따로 확인해 REFUNDED 로 덮는다.
+    status: (await isGoogleOrderRefunded(sub.latestOrderId ?? lineItems[0]?.latestSuccessfulOrderId, token, pkg))
+      ? "REFUNDED"
+      : mapGoogleState(sub.subscriptionState, autoRenew),
     autoRenew,
     environment: sub.testPurchase ? "Sandbox" : "Production",
     expiresAt: new Date(expiryMs || Date.now()),
     purchasedAt: sub.startTime ? new Date(sub.startTime) : null,
     raw: sub,
   };
+}
+
+/**
+ * 주문이 (전액) 환불됐는지 Orders API 로 확인한다. 조회 실패(권한·일시 오류)는
+ * false 로 두고 기존 구독 상태를 따른다 — 결제한 사람을 오류 때문에 막지 않기 위해서.
+ */
+async function isGoogleOrderRefunded(
+  orderId: string | undefined,
+  token: string,
+  pkg: string
+): Promise<boolean> {
+  if (!orderId) return false;
+  try {
+    const res = await fetch(`${ANDROIDPUBLISHER}/applications/${pkg}/orders/${encodeURIComponent(orderId)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      console.warn("google order lookup failed:", orderId, res.status, (await res.text().catch(() => "")).slice(0, 200));
+      return false;
+    }
+    const order = (await res.json()) as { state?: string };
+    return order.state === "REFUNDED";
+  } catch (e) {
+    console.warn("google order lookup error:", orderId, (e as Error).message);
+    return false;
+  }
 }
 
 export interface GoogleRtdn {
