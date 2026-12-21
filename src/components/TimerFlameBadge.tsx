@@ -27,7 +27,7 @@ export function FlameChip({ totalSeconds, size = 13 }: { totalSeconds: number; s
   );
 }
 
-/** 주간옵시디언 탭 맨 위 8단계 등급 카드(지금 등급 + 다음 등급까지 진행도 + 전체 단계). */
+/** 주간랭킹 탭 맨 위 8단계 등급 카드(지금 등급 + 다음 등급까지 진행도 + 전체 단계). */
 export default function TimerFlameBadge({ totalSeconds }: { totalSeconds: number }) {
   const tier = flameTierFor(totalSeconds);
   const next = flameNext(totalSeconds);

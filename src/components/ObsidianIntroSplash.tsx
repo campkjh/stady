@@ -212,7 +212,7 @@ export default function ObsidianIntroSplash() {
       <div className="obsplash-veil" />
       <div className="obsplash-copy" style={revealed ? { opacity: 1 } : undefined}>
         <span className="obsplash-glow" aria-hidden="true" />
-        <p className="obsplash-title">시간을 기록하는 옵시디언</p>
+        <p className="obsplash-title">시간을 기록하는 타이머</p>
       </div>
       <button
         type="button"

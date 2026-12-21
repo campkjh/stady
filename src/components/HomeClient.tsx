@@ -492,7 +492,7 @@ export default function HomeClient({
       <IntroBannerCarousel
         storageKey="app_intro_v2_hidden_until"
         slides={[
-          { image: "/banners/obsidian-rank.jpg", alt: "옵시디언 랭킹 3위 이내 달성 시 스타디 프라임 일주일 무료" },
+          { image: "/banners/timer-rank.jpg", alt: "타이머 랭킹 3위 이내 달성 시 스타디 프라임 일주일 무료" },
           { image: "/banners/community-answer-king.jpg", alt: "답변왕에게 스타디 프라임 7일 제공" },
         ]}
       />

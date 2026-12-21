@@ -69,7 +69,7 @@ interface WeeklyAward { weekStart: string; rank: number; days: number }
 
 const TIMER_TABS = [
   { key: "rooms" as const, label: "스타디룸", icon: "/icons/toss/room-wizard.svg" },
-  { key: "ranking" as const, label: "주간옵시디언", icon: "/icons/toss/obsidian.svg" },
+  { key: "ranking" as const, label: "주간랭킹", icon: "/icons/toss/obsidian.svg" },
 ];
 const OFFLINE_FILL = "var(--c-border)";
 const DEFAULT_STUDYING_AVATAR = "/timer/default-studying.png";
@@ -410,13 +410,13 @@ export default function TimerPage() {
       <ObsidianTour />
       {/* 첫 진입 배너(X = 3일 동안 안 보기) */}
       <IntroBanner
-        image="/banners/obsidian-rank.jpg"
-        alt="옵시디언 랭킹 3위 이내 달성 시 스타디 프라임 일주일 무료"
+        image="/banners/timer-rank.jpg"
+        alt="타이머 랭킹 3위 이내 달성 시 스타디 프라임 일주일 무료"
         storageKey="obsidian_intro_hidden_until"
       />
       {/* Title */}
       <header style={{ padding: "calc(20px + env(safe-area-inset-top, 0px)) 20px 16px", display: "flex", alignItems: "center", gap: 10 }}>
-        <h1 style={{ fontSize: 22, fontWeight: 700, color: "var(--c-text-c)" }}>옵시디언</h1>
+        <h1 style={{ fontSize: 22, fontWeight: 700, color: "var(--c-text-c)" }}>타이머</h1>
         {/* 친구는 탭이 아니라 헤더 아이콘으로 — 탭 자리는 스타디룸·랭킹만 쓴다. */}
         <button
           type="button"
@@ -446,7 +446,7 @@ export default function TimerPage() {
         </button>
       </header>
 
-      {/* 태블릿: 왼쪽 절반은 타이머(세로 정가운데), 오른쪽 절반은 스타디룸·주간옵시디언.
+      {/* 태블릿: 왼쪽 절반은 타이머(세로 정가운데), 오른쪽 절반은 스타디룸·주간랭킹.
           폰에서는 .tmr-split 이 그냥 블록이라 예전 그대로 위아래로 쌓인다. */}
       <div className="tmr-split">
       <div className="tmr-left">
@@ -792,10 +792,10 @@ export default function TimerPage() {
         }
 
         /* 태블릿 2단 — 왼쪽 절반은 아이폰 타이머처럼 시간과 재생 버튼이 세로로 쌓여
-           칸 정가운데에 놓이고, 오른쪽 절반이 스타디룸·주간옵시디언 UI 를 가진다. */
+           칸 정가운데에 놓이고, 오른쪽 절반이 스타디룸·주간랭킹 UI 를 가진다. */
         @media (min-width: 744px) {
           /* 태블릿에서는 페이지가 통째로 스크롤되지 않는다 — 화면 높이에 딱 맞춰 놓고
-             왼쪽(타이머) 칸은 고정, 오른쪽(스타디룸·주간옵시디언) 칸만 스크롤한다.
+             왼쪽(타이머) 칸은 고정, 오른쪽(스타디룸·주간랭킹) 칸만 스크롤한다.
              빼는 값은 레이아웃 래퍼의 하단 패딩(122px + 세이프영역)과 같다. */
           /* ⚠️ 이 높이가 0 근처로 계산되면(일부 갤럭시 탭 웹뷰에서 단위·세이프영역 값이 어긋나는 제보) overflow:hidden 때문에
              화면이 하단 바만 남고 통째로 비어 보인다. 그래서 ① 화면 높이는 JS 가 잰 px(--tmr-vh)를 우선 쓰고
